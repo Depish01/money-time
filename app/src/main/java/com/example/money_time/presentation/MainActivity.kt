@@ -2,23 +2,29 @@ package com.example.money_time.presentation
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.wear.compose.material3.AppScaffold
 import androidx.wear.compose.material3.SwipeToDismissBox
 import com.example.money_time.MoneyTimeApplication
+import com.example.money_time.presentation.screens.AmountEntryScreen
+import com.example.money_time.presentation.screens.CategoryPickerScreen
+import com.example.money_time.presentation.screens.HomeScreen
 import com.example.money_time.presentation.screens.JournalScreen
-import com.example.money_time.presentation.screens.QuickEntryScreen
 import com.example.money_time.presentation.theme.MoneytimeTheme
 import com.example.money_time.presentation.viewmodel.FinanceViewModel
 import com.example.money_time.presentation.viewmodel.FinanceViewModelFactory
 
-private enum class AppScreen { QUICK_ENTRY, JOURNAL }
+private sealed interface Route {
+    data object Home : Route
+    data object Journal : Route
+    data object PickCategory : Route
+    data class EnterAmount(val categoryId: String) : Route
+}
 
 class MainActivity : ComponentActivity() {
 
@@ -38,21 +44,50 @@ class MainActivity : ComponentActivity() {
 fun MoneyTimeApp(viewModel: FinanceViewModel) {
     MoneytimeTheme {
         AppScaffold {
-            var screen by remember { mutableStateOf(AppScreen.QUICK_ENTRY) }
+            val backStack = remember { mutableStateListOf<Route>(Route.Home) }
+            val pop = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
 
-            if (screen == AppScreen.JOURNAL) {
-                SwipeToDismissBox(onDismissed = { screen = AppScreen.QUICK_ENTRY }) { isBackground ->
-                    if (isBackground) {
-                        QuickEntryScreen(viewModel = viewModel, onOpenJournal = {})
-                    } else {
-                        JournalScreen(viewModel = viewModel)
-                    }
+            BackHandler(enabled = backStack.size > 1) { pop() }
+
+            @Composable
+            fun RouteContent(route: Route) {
+                when (route) {
+                    Route.Home -> HomeScreen(
+                        viewModel = viewModel,
+                        onAddExpense = { backStack.add(Route.PickCategory) },
+                        onOpenJournal = { backStack.add(Route.Journal) },
+                    )
+                    Route.Journal -> JournalScreen(viewModel = viewModel)
+                    Route.PickCategory -> CategoryPickerScreen(
+                        viewModel = viewModel,
+                        onCategoryChosen = { categoryId ->
+                            viewModel.chooseCategory(categoryId)
+                            backStack.add(Route.EnterAmount(categoryId))
+                        },
+                    )
+                    is Route.EnterAmount -> AmountEntryScreen(
+                        viewModel = viewModel,
+                        categoryId = route.categoryId,
+                        onSaved = {
+                            backStack.clear()
+                            backStack.add(Route.Home)
+                        },
+                    )
                 }
+            }
+
+            val current = backStack.last()
+            if (backStack.size == 1) {
+                RouteContent(current)
             } else {
-                QuickEntryScreen(
-                    viewModel = viewModel,
-                    onOpenJournal = { screen = AppScreen.JOURNAL },
-                )
+                val previous = backStack[backStack.lastIndex - 1]
+                SwipeToDismissBox(
+                    onDismissed = { pop() },
+                    backgroundKey = previous,
+                    contentKey = current,
+                ) { isBackground ->
+                    RouteContent(if (isBackground) previous else current)
+                }
             }
         }
     }

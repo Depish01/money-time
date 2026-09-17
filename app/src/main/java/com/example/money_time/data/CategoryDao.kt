@@ -8,10 +8,10 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface CategoryDao {
-    @Query("SELECT * FROM categories ORDER BY name")
+    @Query("SELECT * FROM categories ORDER BY rowid")
     fun observeAll(): Flow<List<CategoryEntity>>
 
-    @Query("SELECT * FROM categories WHERE type = :type ORDER BY name")
+    @Query("SELECT * FROM categories WHERE type = :type ORDER BY rowid")
     fun observeByType(type: String): Flow<List<CategoryEntity>>
 
     @Query("SELECT COUNT(*) FROM categories")
