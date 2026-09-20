@@ -1,0 +1,4 @@
+<resources>
+    <!-- Colours come from Compose MaterialTheme; this only strips the platform action bar. -->
+    <style name="Theme.MoneyTime" parent="@android:style/Theme.Material.Light.NoActionBar" />
+</resources>

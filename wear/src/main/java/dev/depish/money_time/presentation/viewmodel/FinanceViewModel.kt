@@ -1,0 +1,136 @@
+package dev.depish.money_time.presentation.viewmodel
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import dev.depish.money_time.data.CategoryEntity
+import dev.depish.money_time.data.FinanceRepository
+import dev.depish.money_time.data.TransactionEntity
+import dev.depish.money_time.data.TransactionType
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+private const val MAX_INTEGER_DIGITS = 9
+
+private val EXPENSE = TransactionType.EXPENSE.storageValue
+
+data class CategoryPickerUi(
+    val categories: List<CategoryEntity>,
+    val initialIndex: Int,
+)
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() {
+
+    private val _amountInput = MutableStateFlow("0")
+    val amountInput: StateFlow<String> = _amountInput.asStateFlow()
+
+    val expenseCategories: StateFlow<List<CategoryEntity>> = repository.categoriesByType(EXPENSE)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val chosenCategoryId = MutableStateFlow<String?>(null)
+
+    /**
+     * Null until categories are loaded, so the dial never starts from a wrong position. The dial opens
+     * on the category chosen in this session, falling back to the one used in the latest expense.
+     */
+    val categoryPicker: StateFlow<CategoryPickerUi?> = combine(
+        repository.categoriesByType(EXPENSE),
+        repository.lastCategoryId(EXPENSE),
+        chosenCategoryId,
+    ) { categories, lastUsedCategoryId, chosenId ->
+        val startCategoryId = chosenId ?: lastUsedCategoryId
+        if (categories.isEmpty()) {
+            null
+        } else {
+            CategoryPickerUi(
+                categories = categories,
+                initialIndex = categories.indexOfFirst { it.id == startCategoryId }.coerceAtLeast(0),
+            )
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    val todayExpenses: StateFlow<Double> = startOfTodayUpdates()
+        .flatMapLatest { startOfDay -> repository.totalSince(EXPENSE, startOfDay) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0.0)
+
+    val recentTransactions: StateFlow<List<TransactionUi>> = combine(
+        repository.transactions,
+        repository.categories,
+    ) { transactions, categories ->
+        val categoriesById = categories.associateBy { it.id }
+        transactions.map { transaction -> TransactionUi(transaction, categoriesById[transaction.categoryId]) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    fun onDigit(digit: Char) {
+        val current = _amountInput.value
+        val decimalIndex = current.indexOf('.')
+        if (decimalIndex >= 0 && current.length - decimalIndex > 2) return
+        if (current.replace(".", "").length >= MAX_INTEGER_DIGITS) return
+        _amountInput.value = if (current == "0") digit.toString() else current + digit
+    }
+
+    fun onDecimalPoint() {
+        if (!_amountInput.value.contains('.')) {
+            _amountInput.value += "."
+        }
+    }
+
+    fun onBackspace() {
+        val current = _amountInput.value
+        _amountInput.value = current.dropLast(1).ifEmpty { "0" }
+    }
+
+    fun chooseCategory(categoryId: String) {
+        chosenCategoryId.value = categoryId
+        resetAmount()
+    }
+
+    fun resetAmount() {
+        _amountInput.value = "0"
+    }
+
+    fun currentAmount(): Double = _amountInput.value.toDoubleOrNull() ?: 0.0
+
+    fun saveExpense(categoryId: String, onSaved: () -> Unit) {
+        val amount = currentAmount()
+        if (amount <= 0.0) return
+        viewModelScope.launch {
+            repository.addTransaction(amount, EXPENSE, categoryId)
+            resetAmount()
+            onSaved()
+        }
+    }
+
+    fun deleteTransaction(transaction: TransactionEntity) {
+        viewModelScope.launch { repository.deleteTransaction(transaction) }
+    }
+}
+
+/** Emits the start of the current day, and again right after each midnight. */
+private fun startOfTodayUpdates(): Flow<Long> = flow {
+    while (true) {
+        val zone = ZoneId.systemDefault()
+        val today = LocalDate.now(zone)
+        emit(today.atStartOfDay(zone).toInstant().toEpochMilli())
+        val nextMidnight = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        delay((nextMidnight - System.currentTimeMillis()).coerceAtLeast(1_000))
+    }
+}
+
+class FinanceViewModelFactory(private val repository: FinanceRepository) : ViewModelProvider.Factory {
+    @Suppress("UNCHECKED_CAST")
+    override fun <T : ViewModel> create(modelClass: Class<T>): T = FinanceViewModel(repository) as T
+}

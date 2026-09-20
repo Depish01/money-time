@@ -23,5 +23,7 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "money-time"
-include(":app")
+include(":core-data")
+include(":wear")
+include(":mobile")
  

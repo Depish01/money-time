@@ -1,0 +1,35 @@
+package dev.depish.money_time.data
+
+import android.content.Context
+import dev.depish.money_time.sync.SyncManager
+
+/**
+ * The shared object graph. Both app modules and the sync service resolve the same instances from
+ * here, so the database, the repository and the sync all agree on one state per process.
+ */
+object MoneyTimeGraph {
+
+    @Volatile
+    private var repository: FinanceRepository? = null
+
+    @Volatile
+    private var syncManager: SyncManager? = null
+
+    fun repository(context: Context): FinanceRepository =
+        repository ?: synchronized(this) {
+            repository ?: run {
+                val appContext = context.applicationContext
+                val database = AppDatabase.getInstance(appContext)
+                FinanceRepository(database.transactionDao(), database.categoryDao()) {
+                    // Resolved lazily: the sync manager needs the repository that is being built here.
+                    syncManager(appContext).requestPush()
+                }.also { repository = it }
+            }
+        }
+
+    fun syncManager(context: Context): SyncManager =
+        syncManager ?: synchronized(this) {
+            syncManager ?: SyncManager(context.applicationContext, repository(context))
+                .also { syncManager = it }
+        }
+}
