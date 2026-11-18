@@ -20,7 +20,11 @@ import java.util.UUID
 @Entity(tableName = "transactions")
 data class TransactionEntity(
     @PrimaryKey val id: String = UUID.randomUUID().toString(),
-    val amount: Double,
+    /**
+     * Whole kopecks, always positive; [type] says which way the money moved. Stored as an integer
+     * since schema v3 — floating-point rubles accumulated rounding errors in every sum.
+     */
+    val amountMinor: Long,
     val type: String,
     val categoryId: String,
     val timestamp: Long,

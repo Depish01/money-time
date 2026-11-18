@@ -1,0 +1,5 @@
+<resources>
+    <!-- Same role as the light theme: only the window background follows the system's dark mode,
+         so the app does not flash white before Compose draws. -->
+    <style name="Theme.MoneyTime" parent="@android:style/Theme.Material.NoActionBar" />
+</resources>

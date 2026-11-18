@@ -29,5 +29,11 @@ dependencies {
     api(libs.kotlinx.coroutines.android)
     // The sync lives here so the watch and the phone run the exact same protocol.
     api(libs.play.services.wearable)
+    // Only for the shared category icon mapping: it returns an ImageVector but is not @Composable,
+    // so this module still needs no Compose compiler plugin.
+    api(platform(libs.compose.bom))
+    api(libs.ui.graphics)
+    api(libs.material.icons.extended)
     implementation(libs.kotlinx.coroutines.play.services)
+    testImplementation(libs.junit)
 }

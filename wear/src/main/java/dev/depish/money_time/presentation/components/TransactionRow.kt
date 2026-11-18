@@ -22,7 +22,7 @@ import androidx.wear.compose.material3.rememberRevealState
 import dev.depish.money_time.data.CategoryEntity
 import dev.depish.money_time.data.TransactionEntity
 import dev.depish.money_time.data.TransactionType
-import dev.depish.money_time.presentation.icons.categoryIconFor
+import dev.depish.money_time.icons.categoryIconFor
 import dev.depish.money_time.format.formatAmount
 import dev.depish.money_time.format.formatRelativeTime
 
@@ -63,7 +63,7 @@ fun TransactionRow(
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "$sign${formatAmount(transaction.amount)}",
+                        text = "$sign${formatAmount(transaction.amountMinor)}",
                         color = amountColor,
                         fontSize = 14.sp,
                         maxLines = 1,

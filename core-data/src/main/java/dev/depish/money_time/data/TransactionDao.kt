@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Update
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
@@ -12,11 +13,30 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions WHERE deleted = 0 ORDER BY timestamp DESC LIMIT :limit")
     fun observeRecent(limit: Int = 200): Flow<List<TransactionEntity>>
 
+    /** Sums are in kopecks: integer arithmetic in SQLite, so they are exact. */
     @Query(
-        "SELECT COALESCE(SUM(amount), 0) FROM transactions " +
+        "SELECT COALESCE(SUM(amountMinor), 0) FROM transactions " +
             "WHERE deleted = 0 AND type = :type AND timestamp >= :fromMillis",
     )
-    fun observeTotalSince(type: String, fromMillis: Long): Flow<Double>
+    fun observeTotalSince(type: String, fromMillis: Long): Flow<Long>
+
+    /** Half-open range [fromMillis, untilMillis), so consecutive months never double-count a row. */
+    @Query(
+        "SELECT COALESCE(SUM(amountMinor), 0) FROM transactions " +
+            "WHERE deleted = 0 AND type = :type AND timestamp >= :fromMillis AND timestamp < :untilMillis",
+    )
+    fun observeTotalBetween(type: String, fromMillis: Long, untilMillis: Long): Flow<Long>
+
+    @Query(
+        "SELECT categoryId, SUM(amountMinor) AS total, COUNT(*) AS count FROM transactions " +
+            "WHERE deleted = 0 AND type = :type AND timestamp >= :fromMillis AND timestamp < :untilMillis " +
+            "GROUP BY categoryId ORDER BY total DESC",
+    )
+    fun observeTotalsByCategory(
+        type: String,
+        fromMillis: Long,
+        untilMillis: Long,
+    ): Flow<List<CategoryTotal>>
 
     @Query(
         "SELECT categoryId FROM transactions " +
@@ -24,8 +44,15 @@ interface TransactionDao {
     )
     fun observeLastCategoryId(type: String): Flow<String?>
 
+    @Query("SELECT * FROM transactions WHERE id = :id")
+    suspend fun findById(id: String): TransactionEntity?
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(transaction: TransactionEntity)
+
+    /** Callers go through the repository, which bumps `updatedAt` and clears `synced`. */
+    @Update
+    suspend fun update(transaction: TransactionEntity)
 
     /** Tombstones the row instead of removing it, so the delete can be replicated. */
     @Query("UPDATE transactions SET deleted = 1, synced = 0, updatedAt = :updatedAt WHERE id = :id")

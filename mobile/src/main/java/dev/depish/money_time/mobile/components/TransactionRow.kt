@@ -1,0 +1,109 @@
+package dev.depish.money_time.mobile.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import dev.depish.money_time.format.formatAmount
+import dev.depish.money_time.format.formatTime
+import dev.depish.money_time.icons.categoryIconFor
+import dev.depish.money_time.mobile.theme.moneyColors
+import dev.depish.money_time.mobile.viewmodel.TransactionUi
+
+@Composable
+fun TransactionRow(
+    entry: TransactionUi,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val amountColor =
+        if (entry.isExpense) MaterialTheme.moneyColors.expense else MaterialTheme.moneyColors.income
+    val sign = if (entry.isExpense) "−" else "+"
+    val note = entry.transaction.note?.takeIf { it.isNotBlank() }
+
+    ListItem(
+        modifier = modifier.fillMaxWidth().clickable(onClick = onClick),
+        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
+        leadingContent = {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = categoryIconFor(entry.category?.icon.orEmpty()),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+        },
+        headlineContent = {
+            Text(
+                text = entry.category?.name ?: "Без категории",
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        supportingContent = {
+            Text(
+                text = note?.let { "${formatTime(entry.transaction.timestamp)} · $it" }
+                    ?: formatTime(entry.transaction.timestamp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        trailingContent = {
+            Text(
+                text = "$sign${formatAmount(entry.transaction.amountMinor)}",
+                color = amountColor,
+                fontWeight = FontWeight.Medium,
+                style = MaterialTheme.typography.titleMedium,
+            )
+        },
+    )
+}
+
+/** Red background revealed while a row is being swiped away. */
+@Composable
+fun DeleteSwipeBackground(modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.errorContainer)
+            .padding(horizontal = 24.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.End,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(
+                imageVector = Icons.Filled.Delete,
+                contentDescription = "Удалить",
+                tint = MaterialTheme.colorScheme.onErrorContainer,
+            )
+        }
+    }
+}

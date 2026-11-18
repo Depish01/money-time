@@ -7,6 +7,7 @@ import dev.depish.money_time.data.CategoryEntity
 import dev.depish.money_time.data.FinanceRepository
 import dev.depish.money_time.data.TransactionEntity
 import dev.depish.money_time.data.TransactionType
+import dev.depish.money_time.format.parseAmountMinor
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -62,13 +63,15 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    val todayExpenses: StateFlow<Double> = startOfTodayUpdates()
+    /** Kopecks. */
+    val todayExpenses: StateFlow<Long> = startOfTodayUpdates()
         .flatMapLatest { startOfDay -> repository.totalSince(EXPENSE, startOfDay) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0.0)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0L)
 
     val recentTransactions: StateFlow<List<TransactionUi>> = combine(
         repository.transactions,
-        repository.categories,
+        // Archived categories included: an old expense keeps its icon after the phone archives it.
+        repository.categoriesIncludingArchived,
     ) { transactions, categories ->
         val categoriesById = categories.associateBy { it.id }
         transactions.map { transaction -> TransactionUi(transaction, categoriesById[transaction.categoryId]) }
@@ -102,11 +105,12 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
         _amountInput.value = "0"
     }
 
-    fun currentAmount(): Double = _amountInput.value.toDoubleOrNull() ?: 0.0
+    /** Kopecks; 0 while nothing valid has been typed. */
+    fun currentAmount(): Long = parseAmountMinor(_amountInput.value) ?: 0L
 
     fun saveExpense(categoryId: String, onSaved: () -> Unit) {
         val amount = currentAmount()
-        if (amount <= 0.0) return
+        if (amount <= 0L) return
         viewModelScope.launch {
             repository.addTransaction(amount, EXPENSE, categoryId)
             resetAmount()

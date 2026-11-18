@@ -34,7 +34,8 @@ import androidx.wear.compose.material3.SuccessConfirmationDialog
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.confirmationDialogCurvedText
 import dev.depish.money_time.presentation.components.NumericKeypad
-import dev.depish.money_time.presentation.icons.categoryIconFor
+import dev.depish.money_time.format.parseAmountMinor
+import dev.depish.money_time.icons.categoryIconFor
 import dev.depish.money_time.presentation.viewmodel.FinanceViewModel
 
 @Composable
@@ -49,7 +50,7 @@ fun AmountEntryScreen(
     var saving by remember { mutableStateOf(false) }
     var showConfirmation by remember { mutableStateOf(false) }
     val scrollState = rememberScrollState()
-    val canSave = !saving && (amountInput.toDoubleOrNull() ?: 0.0) > 0.0
+    val canSave = !saving && (parseAmountMinor(amountInput) ?: 0L) > 0L
 
     ScreenScaffold(scrollState = scrollState) { contentPadding ->
         Column(

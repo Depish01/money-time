@@ -3,6 +3,7 @@ package dev.depish.money_time.sync
 import com.google.android.gms.wearable.DataMap
 import dev.depish.money_time.data.CategoryEntity
 import dev.depish.money_time.data.TransactionEntity
+import dev.depish.money_time.format.KOPECKS_PER_RUBLE
 
 /**
  * The wire format shared by the watch and the phone.
@@ -24,6 +25,9 @@ internal object SyncPaths {
 
 private object Keys {
     const val ID = "id"
+    /** Kopecks as a Long; the authoritative amount since schema v3. */
+    const val AMOUNT_MINOR = "amountMinor"
+    /** Legacy rubles as a Double. Still written so a not-yet-updated device can read the row. */
     const val AMOUNT = "amount"
     const val TYPE = "type"
     const val CATEGORY_ID = "categoryId"
@@ -36,10 +40,17 @@ private object Keys {
     const val SORT_ORDER = "sortOrder"
 }
 
-/** `synced` is never transmitted: it describes this device's outbox, not the record. */
+/**
+ * `synced` is never transmitted: it describes this device's outbox, not the record.
+ *
+ * The amount travels twice. The phone and the watch are updated separately, so for a while one of
+ * them may still run a build that only knows the Double field; writing both keeps either side able
+ * to read what the other sends. The Double can be dropped once both apps are past v3.
+ */
 internal fun TransactionEntity.toDataMap(): DataMap = DataMap().apply {
     putString(Keys.ID, id)
-    putDouble(Keys.AMOUNT, amount)
+    putLong(Keys.AMOUNT_MINOR, amountMinor)
+    putDouble(Keys.AMOUNT, amountMinor / KOPECKS_PER_RUBLE.toDouble())
     putString(Keys.TYPE, type)
     putString(Keys.CATEGORY_ID, categoryId)
     putLong(Keys.TIMESTAMP, timestamp)
@@ -52,7 +63,12 @@ internal fun DataMap.toTransaction(): TransactionEntity? {
     val id = getString(Keys.ID) ?: return null
     return TransactionEntity(
         id = id,
-        amount = getDouble(Keys.AMOUNT),
+        amountMinor = if (containsKey(Keys.AMOUNT_MINOR)) {
+            getLong(Keys.AMOUNT_MINOR)
+        } else {
+            // Sent by a pre-v3 build: rubles as a Double, rounded the same way the migration does.
+            Math.round(getDouble(Keys.AMOUNT) * KOPECKS_PER_RUBLE)
+        },
         type = getString(Keys.TYPE) ?: return null,
         categoryId = getString(Keys.CATEGORY_ID) ?: return null,
         timestamp = getLong(Keys.TIMESTAMP),

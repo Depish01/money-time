@@ -53,7 +53,7 @@ import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
 import dev.depish.money_time.data.CategoryEntity
-import dev.depish.money_time.presentation.icons.categoryIconFor
+import dev.depish.money_time.icons.categoryIconFor
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
