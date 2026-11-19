@@ -1,0 +1,190 @@
+package dev.depish.money_time.mobile.screens
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.TableChart
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.depish.money_time.format.formatDateTime
+import dev.depish.money_time.mobile.viewmodel.BackupViewModel
+import dev.depish.money_time.mobile.viewmodel.PendingRestore
+import java.time.LocalDate
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(
+    viewModel: BackupViewModel,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val resolver = LocalContext.current.contentResolver
+    val busy by viewModel.busy.collectAsStateWithLifecycle()
+    val pendingRestore by viewModel.pendingRestore.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(viewModel) {
+        viewModel.messages.collect { snackbarHostState.showSnackbar(it) }
+    }
+
+    // A null Uri means the user backed out of the system file dialog: nothing to do, nothing to say.
+    val exportCsv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        uri?.let { viewModel.exportCsv(resolver, it) }
+    }
+    val saveBackup =
+        rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+            uri?.let { viewModel.saveBackup(resolver, it) }
+        }
+    val openBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { viewModel.readBackup(resolver, it) }
+    }
+
+    Scaffold(
+        modifier = modifier,
+        topBar = {
+            TopAppBar(
+                title = { Text("Настройки") },
+                navigationIcon = {
+                    IconButton(onClick = onClose) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
+                    }
+                },
+            )
+        },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            if (busy) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+
+            SectionHeader("Данные")
+            SettingsItem(
+                icon = Icons.Filled.TableChart,
+                title = "Экспорт в CSV",
+                description = "Таблица для Excel или Google Таблиц",
+                enabled = !busy,
+                onClick = { exportCsv.launch("money-time-${LocalDate.now()}.csv") },
+            )
+            SettingsItem(
+                icon = Icons.Filled.Backup,
+                title = "Сохранить резервную копию",
+                description = "Файл со всеми записями и категориями",
+                enabled = !busy,
+                onClick = { saveBackup.launch("money-time-backup-${LocalDate.now()}.json") },
+            )
+            SettingsItem(
+                icon = Icons.Filled.Restore,
+                title = "Восстановить из копии",
+                description = "Копия объединится с текущими данными, ничего не удалится",
+                enabled = !busy,
+                // Any type: cloud drives and messengers often label a .json file as binary or text.
+                onClick = { openBackup.launch(arrayOf("*/*")) },
+            )
+
+            Text(
+                text = "Если на телефоне включено резервное копирование Google, Android дополнительно " +
+                    "сохраняет данные приложения сам. Своя копия нужна, чтобы держать файл под рукой " +
+                    "и восстанавливать данные когда угодно.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(16.dp),
+            )
+        }
+    }
+
+    pendingRestore?.let { pending ->
+        RestoreConfirmation(
+            pending = pending,
+            onConfirm = viewModel::confirmRestore,
+            onDismiss = viewModel::dismissRestore,
+        )
+    }
+}
+
+@Composable
+private fun RestoreConfirmation(pending: PendingRestore, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    val plan = pending.plan
+    val changes = buildList {
+        if (plan.transactionsAdded > 0) add("Добавится записей: ${plan.transactionsAdded}")
+        if (plan.transactionsUpdated > 0) add("Обновится записей: ${plan.transactionsUpdated}")
+        if (plan.categoriesAdded > 0) add("Добавится категорий: ${plan.categoriesAdded}")
+        if (plan.categoriesUpdated > 0) add("Обновится категорий: ${plan.categoriesUpdated}")
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Восстановить из копии?") },
+        text = {
+            Text(
+                "Копия от ${formatDateTime(pending.contents.exportedAt)}, записей в ней: " +
+                    "${pending.liveTransactionCount}.\n\n" +
+                    changes.joinToString(separator = "\n") +
+                    "\n\nЗаписи, которых нет в копии, останутся. Если запись есть и там и тут, " +
+                    "сохранится более поздняя правка.",
+            )
+        },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("Восстановить") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
+    )
+}
+
+@Composable
+private fun SectionHeader(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
+    )
+}
+
+@Composable
+private fun SettingsItem(
+    icon: ImageVector,
+    title: String,
+    description: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    ListItem(
+        modifier = Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick),
+        leadingContent = { Icon(icon, contentDescription = null) },
+        headlineContent = { Text(title) },
+        supportingContent = { Text(description) },
+    )
+}

@@ -29,6 +29,10 @@ object DefaultCategories {
             icon = seed.icon,
             type = seed.type.storageValue,
             sortOrder = index,
+            // "Never edited". Stamping the install time instead made a fresh seed look newer than
+            // a rename made earlier on another install, so restoring a backup onto a new phone
+            // would lose that rename to the untouched seed.
+            updatedAt = 0,
             // Seeds are identical on both devices, so there is nothing to push for them.
             synced = true,
         )

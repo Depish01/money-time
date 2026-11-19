@@ -1,5 +1,8 @@
 package dev.depish.money_time.data
 
+import dev.depish.money_time.backup.BackupContents
+import dev.depish.money_time.backup.BackupFormat
+import dev.depish.money_time.backup.RestorePlan
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 
@@ -139,6 +142,36 @@ class FinanceRepository(
             if (category.sortOrder == slot) null else category.copy(sortOrder = slot)
         }
         updateCategories(changed)
+    }
+
+    // --- backup ---
+
+    /** Everything, archived categories and deleted transactions included; see [BackupFormat]. */
+    suspend fun backupSnapshot(): BackupContents = BackupContents(
+        exportedAt = System.currentTimeMillis(),
+        categories = categoryDao.all(),
+        transactions = transactionDao.all(),
+    )
+
+    /**
+     * Compares against every local row rather than looking the file's ids up: a backup can hold
+     * thousands of ids, more than SQLite on API 29 accepts in one `IN (...)` list (999).
+     */
+    suspend fun planRestore(contents: BackupContents): RestorePlan =
+        RestorePlan.of(contents, categoryDao.all(), transactionDao.all())
+
+    /**
+     * Writes what [planRestore] would, re-planned against the current state in case the sync
+     * changed something while the confirmation dialog was open. The two upserts are not one
+     * transaction, and do not need to be: the merge is idempotent, so restoring again after an
+     * interruption completes the job. The rows come in unsynced, so they also reach the watch.
+     */
+    suspend fun applyRestore(contents: BackupContents): RestorePlan {
+        val plan = planRestore(contents)
+        if (plan.categories.isNotEmpty()) categoryDao.upsert(plan.categories)
+        if (plan.transactions.isNotEmpty()) transactionDao.upsert(plan.transactions)
+        if (!plan.isEmpty) syncTrigger.onLocalChange()
+        return plan
     }
 
     suspend fun seedDefaultCategoriesIfNeeded() {

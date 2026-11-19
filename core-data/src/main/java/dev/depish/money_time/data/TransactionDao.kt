@@ -58,6 +58,10 @@ interface TransactionDao {
     @Query("UPDATE transactions SET deleted = 1, synced = 0, updatedAt = :updatedAt WHERE id = :id")
     suspend fun markDeleted(id: String, updatedAt: Long = System.currentTimeMillis())
 
+    /** Every row, tombstones included: backups carry deletes, so an old file cannot revive a record. */
+    @Query("SELECT * FROM transactions")
+    suspend fun all(): List<TransactionEntity>
+
     // --- sync ---
 
     /** Everything still to be pushed, tombstones included. */

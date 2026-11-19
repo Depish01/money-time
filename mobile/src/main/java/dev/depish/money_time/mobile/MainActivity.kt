@@ -12,6 +12,8 @@ import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.PieChart
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -36,6 +38,9 @@ import dev.depish.money_time.data.TransactionEntity
 import dev.depish.money_time.mobile.screens.CategoriesScreen
 import dev.depish.money_time.mobile.screens.CategoryEditorScreen
 import dev.depish.money_time.mobile.screens.JournalScreen
+import dev.depish.money_time.mobile.screens.SettingsScreen
+import dev.depish.money_time.mobile.viewmodel.BackupViewModel
+import dev.depish.money_time.mobile.viewmodel.BackupViewModelFactory
 import dev.depish.money_time.mobile.screens.StatsScreen
 import dev.depish.money_time.mobile.screens.TransactionEditorScreen
 import dev.depish.money_time.mobile.theme.MoneyTimeTheme
@@ -64,12 +69,16 @@ class MainActivity : ComponentActivity() {
         MobileFinanceViewModelFactory((application as MoneyTimeMobileApplication).repository)
     }
 
+    private val backupViewModel: BackupViewModel by viewModels {
+        BackupViewModelFactory((application as MoneyTimeMobileApplication).repository)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
             MoneyTimeTheme {
-                MoneyTimeApp(viewModel)
+                MoneyTimeApp(viewModel, backupViewModel)
             }
         }
     }
@@ -77,15 +86,30 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MoneyTimeApp(viewModel: MobileFinanceViewModel) {
-    // Two tabs and one detail screen: a state pair says everything a back stack would, and the
+private fun MoneyTimeApp(viewModel: MobileFinanceViewModel, backupViewModel: BackupViewModel) {
+    // A few tabs and one detail screen: a state pair says everything a back stack would, and the
     // tabs keep their own scroll position because they are never popped.
     var tab by rememberSaveable { mutableStateOf(Tab.Journal) }
     var editor by remember { mutableStateOf<Editor?>(null) }
+    // Saveable, unlike the editors: settings launch the system file picker, and if the activity is
+    // recreated meanwhile, the picked file is delivered to a launcher on this screen — it must
+    // still be showing, or the result is dropped.
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    BackHandler(enabled = editor != null) { editor = null }
+    BackHandler(enabled = editor != null || settingsOpen) {
+        if (editor != null) editor = null else settingsOpen = false
+    }
+
+    if (settingsOpen && editor == null) {
+        SettingsScreen(
+            viewModel = backupViewModel,
+            onClose = { settingsOpen = false },
+            modifier = Modifier.fillMaxSize(),
+        )
+        return
+    }
 
     when (val currentEditor = editor) {
         is Editor.Transaction -> {
@@ -127,7 +151,16 @@ private fun MoneyTimeApp(viewModel: MobileFinanceViewModel) {
 
     Scaffold( // the tabs; the editor above returns before this
         modifier = Modifier.fillMaxSize(),
-        topBar = { TopAppBar(title = { Text(tab.label) }) },
+        topBar = {
+            TopAppBar(
+                title = { Text(tab.label) },
+                actions = {
+                    IconButton(onClick = { settingsOpen = true }) {
+                        Icon(Icons.Filled.Settings, contentDescription = "Настройки")
+                    }
+                },
+            )
+        },
         snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
             if (tab == Tab.Journal) {

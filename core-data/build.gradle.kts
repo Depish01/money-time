@@ -36,4 +36,5 @@ dependencies {
     api(libs.material.icons.extended)
     implementation(libs.kotlinx.coroutines.play.services)
     testImplementation(libs.junit)
+    testImplementation(libs.org.json)
 }
