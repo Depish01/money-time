@@ -1,6 +1,8 @@
 package dev.depish.money_time.backup
 
+import dev.depish.money_time.data.AccountEntity
 import dev.depish.money_time.data.CategoryEntity
+import dev.depish.money_time.data.DefaultAccounts
 import dev.depish.money_time.data.TransactionEntity
 import dev.depish.money_time.data.TransactionType
 import org.json.JSONArray
@@ -10,6 +12,7 @@ import org.json.JSONObject
 /** Everything a backup file holds. Tombstones are included on purpose, see [BackupFormat]. */
 class BackupContents(
     val exportedAt: Long,
+    val accounts: List<AccountEntity>,
     val categories: List<CategoryEntity>,
     val transactions: List<TransactionEntity>,
 )
@@ -27,16 +30,23 @@ class BackupFormatException(message: String, cause: Throwable? = null) : Excepti
  *
  * Fields may be added in later versions; a reader ignores what it does not know. [VERSION] only
  * goes up when an old reader would misread a new file, and such a file is then refused.
+ *
+ * History:
+ *  - 1: categories and transactions.
+ *  - 2: accounts; transactions name their account, transfers have no category and carry a second
+ *    account and amount. A v1 reader would choke on a transfer, hence the bump. v1 files are still
+ *    read: their records belong to the default account, exactly as the v4 database migration does.
  */
 object BackupFormat {
 
     private const val FORMAT_ID = "money-time-backup"
-    const val VERSION = 1
+    const val VERSION = 2
 
     fun encode(contents: BackupContents): String = JSONObject().apply {
         put("format", FORMAT_ID)
         put("version", VERSION)
         put("exportedAt", contents.exportedAt)
+        put("accounts", JSONArray().apply { contents.accounts.forEach { put(it.toJson()) } })
         put("categories", JSONArray().apply { contents.categories.forEach { put(it.toJson()) } })
         put("transactions", JSONArray().apply { contents.transactions.forEach { put(it.toJson()) } })
     }.toString(1)
@@ -56,6 +66,8 @@ object BackupFormat {
         return try {
             BackupContents(
                 exportedAt = root.getLong("exportedAt"),
+                // Absent in v1, which had no accounts: its records fall back to the default account.
+                accounts = root.optJSONArray("accounts")?.objects()?.map { it.toAccount() }.orEmpty(),
                 categories = root.getJSONArray("categories").objects().map { it.toCategory() },
                 transactions = root.getJSONArray("transactions").objects().map { it.toTransaction() },
             )
@@ -79,6 +91,9 @@ object BackupFormat {
         put("amountMinor", amountMinor)
         put("type", type)
         put("categoryId", categoryId)
+        put("accountId", accountId)
+        put("toAccountId", toAccountId)
+        put("toAmountMinor", toAmountMinor)
         put("timestamp", timestamp)
         // JSONObject drops a key whose value is null, so an absent note stays absent.
         put("note", note)
@@ -86,32 +101,76 @@ object BackupFormat {
         put("deleted", deleted)
     }
 
-    private fun JSONObject.toCategory() = CategoryEntity(
+    private fun AccountEntity.toJson() = JSONObject().apply {
+        put("id", id)
+        put("name", name)
+        put("icon", icon)
+        put("currency", currency)
+        put("openingBalanceMinor", openingBalanceMinor)
+        put("sortOrder", sortOrder)
+        put("updatedAt", updatedAt)
+        put("deleted", deleted)
+    }
+
+    private fun JSONObject.toAccount() = AccountEntity(
         id = getString("id"),
         name = getString("name"),
         icon = getString("icon"),
-        type = getString("type").requireKnownType(),
+        currency = getString("currency"),
+        openingBalanceMinor = getLong("openingBalanceMinor"),
         sortOrder = getInt("sortOrder"),
         updatedAt = getLong("updatedAt"),
         deleted = getBoolean("deleted"),
         synced = false,
     )
 
-    private fun JSONObject.toTransaction(): TransactionEntity {
-        val amountMinor = getLong("amountMinor")
-        if (amountMinor < 0) throw JSONException("negative amount")
-        return TransactionEntity(
+    private fun JSONObject.toCategory(): CategoryEntity {
+        val type = getString("type")
+        // A category belongs to expenses or income; a transfer never has one.
+        if (type == TransactionType.TRANSFER.storageValue) throw JSONException("transfer category")
+        return CategoryEntity(
             id = getString("id"),
-            amountMinor = amountMinor,
-            type = getString("type").requireKnownType(),
-            categoryId = getString("categoryId"),
-            timestamp = getLong("timestamp"),
-            note = if (isNull("note")) null else getString("note"),
+            name = getString("name"),
+            icon = getString("icon"),
+            type = type.requireKnownType(),
+            sortOrder = getInt("sortOrder"),
             updatedAt = getLong("updatedAt"),
             deleted = getBoolean("deleted"),
             synced = false,
         )
     }
+
+    private fun JSONObject.toTransaction(): TransactionEntity {
+        val amountMinor = getLong("amountMinor")
+        if (amountMinor < 0) throw JSONException("negative amount")
+        val type = getString("type").requireKnownType()
+        val isTransfer = type == TransactionType.TRANSFER.storageValue
+        val categoryId = optStringOrNull("categoryId")
+        val toAccountId = optStringOrNull("toAccountId")
+        val toAmountMinor = if (isNull("toAmountMinor")) null else getLong("toAmountMinor")
+        if (isTransfer && (toAccountId == null || toAmountMinor == null || toAmountMinor < 0)) {
+            throw JSONException("incomplete transfer")
+        }
+        if (!isTransfer && categoryId == null) throw JSONException("missing category")
+        return TransactionEntity(
+            id = getString("id"),
+            amountMinor = amountMinor,
+            type = type,
+            categoryId = categoryId,
+            // v1 files have no accounts; see the history in the class comment.
+            accountId = optStringOrNull("accountId") ?: DefaultAccounts.DEFAULT_ACCOUNT_ID,
+            toAccountId = toAccountId,
+            toAmountMinor = toAmountMinor,
+            timestamp = getLong("timestamp"),
+            note = optStringOrNull("note"),
+            updatedAt = getLong("updatedAt"),
+            deleted = getBoolean("deleted"),
+            synced = false,
+        )
+    }
+
+    /** `isNull` is also true for an absent key, which is how [JSONObject.put] stores a null. */
+    private fun JSONObject.optStringOrNull(key: String): String? = if (isNull(key)) null else getString(key)
 
     private fun String.requireKnownType(): String {
         if (TransactionType.entries.none { it.storageValue == this }) throw JSONException("unknown type $this")

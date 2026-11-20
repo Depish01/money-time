@@ -7,6 +7,7 @@ import com.google.android.gms.wearable.DataMap
 import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.WearableListenerService
+import dev.depish.money_time.data.AccountEntity
 import dev.depish.money_time.data.CategoryEntity
 import dev.depish.money_time.data.MoneyTimeGraph
 import dev.depish.money_time.data.TransactionEntity
@@ -44,18 +45,21 @@ class SyncListenerService : WearableListenerService() {
 
             val transactions = mutableListOf<TransactionEntity>()
             val categories = mutableListOf<CategoryEntity>()
+            val accounts = mutableListOf<AccountEntity>()
             for (candidate in remote) {
                 when {
                     candidate.path.startsWith(SyncPaths.TRANSACTION_PREFIX) ->
                         candidate.dataMap.toTransaction()?.let(transactions::add)
                     candidate.path.startsWith(SyncPaths.CATEGORY_PREFIX) ->
                         candidate.dataMap.toCategory()?.let(categories::add)
+                    candidate.path.startsWith(SyncPaths.ACCOUNT_PREFIX) ->
+                        candidate.dataMap.toAccount()?.let(accounts::add)
                 }
             }
-            if (transactions.isEmpty() && categories.isEmpty()) return@runBlocking
+            if (transactions.isEmpty() && categories.isEmpty() && accounts.isEmpty()) return@runBlocking
 
             syncManager.applyIncoming(
-                SyncManager.IncomingBatch(transactions, categories),
+                SyncManager.IncomingBatch(transactions, categories, accounts),
                 sourceNodeId = remote.first().nodeId,
             )
         }

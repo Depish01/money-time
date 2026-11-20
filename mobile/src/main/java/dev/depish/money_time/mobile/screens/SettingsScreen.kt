@@ -145,6 +145,8 @@ private fun RestoreConfirmation(pending: PendingRestore, onConfirm: () -> Unit, 
         if (plan.transactionsUpdated > 0) add("Обновится записей: ${plan.transactionsUpdated}")
         if (plan.categoriesAdded > 0) add("Добавится категорий: ${plan.categoriesAdded}")
         if (plan.categoriesUpdated > 0) add("Обновится категорий: ${plan.categoriesUpdated}")
+        if (plan.accountsAdded > 0) add("Добавится счетов: ${plan.accountsAdded}")
+        if (plan.accountsUpdated > 0) add("Обновится счетов: ${plan.accountsUpdated}")
     }
     AlertDialog(
         onDismissRequest = onDismiss,

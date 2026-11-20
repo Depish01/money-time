@@ -16,7 +16,7 @@ class MoneyTimeMobileApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         applicationScope.launch {
-            repository.seedDefaultCategoriesIfNeeded()
+            repository.seedDefaultsIfNeeded()
             // The phone is the master: this also republishes the authoritative category set.
             MoneyTimeGraph.syncManager(this@MoneyTimeMobileApplication).requestPush()
         }

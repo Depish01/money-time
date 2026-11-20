@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
@@ -37,9 +38,17 @@ fun TransactionRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val amountColor =
-        if (entry.isExpense) MaterialTheme.moneyColors.expense else MaterialTheme.moneyColors.income
-    val sign = if (entry.isExpense) "−" else "+"
+    // A transfer moves money between own accounts: neither red nor green, and no sign.
+    val amountColor = when {
+        entry.isTransfer -> MaterialTheme.colorScheme.onSurface
+        entry.isExpense -> MaterialTheme.moneyColors.expense
+        else -> MaterialTheme.moneyColors.income
+    }
+    val sign = when {
+        entry.isTransfer -> ""
+        entry.isExpense -> "−"
+        else -> "+"
+    }
     val note = entry.transaction.note?.takeIf { it.isNotBlank() }
 
     ListItem(
@@ -54,7 +63,7 @@ fun TransactionRow(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = categoryIconFor(entry.category?.icon.orEmpty()),
+                    imageVector = if (entry.isTransfer) Icons.Filled.SwapHoriz else categoryIconFor(entry.category?.icon.orEmpty()),
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(22.dp),
@@ -63,7 +72,7 @@ fun TransactionRow(
         },
         headlineContent = {
             Text(
-                text = entry.category?.name ?: "Без категории",
+                text = if (entry.isTransfer) "Перевод" else entry.category?.name ?: "Без категории",
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

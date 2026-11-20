@@ -16,7 +16,7 @@ class MoneyTimeApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         applicationScope.launch {
-            repository.seedDefaultCategoriesIfNeeded()
+            repository.seedDefaultsIfNeeded()
             // Anything entered while the phone was out of range goes out now.
             MoneyTimeGraph.syncManager(this@MoneyTimeApplication).requestPush()
         }

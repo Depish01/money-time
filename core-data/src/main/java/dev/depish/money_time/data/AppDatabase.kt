@@ -7,10 +7,15 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [TransactionEntity::class, CategoryEntity::class], version = 3, exportSchema = false)
+@Database(
+    entities = [TransactionEntity::class, CategoryEntity::class, AccountEntity::class],
+    version = 4,
+    exportSchema = false,
+)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun transactionDao(): TransactionDao
     abstract fun categoryDao(): CategoryDao
+    abstract fun accountDao(): AccountDao
 
     companion object {
         /** v2 adds the columns the phone/watch sync needs: tombstones, edit time, dial order. */
@@ -65,6 +70,67 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v4 adds accounts and transfers. Every existing record moves to the default account, which
+         * this migration creates with the same fixed id on the phone and on the watch.
+         *
+         * `categoryId` turns nullable (a transfer has no category), and SQLite cannot drop NOT NULL
+         * in place, so the transactions table is rebuilt once more. As in v3 the definitions must
+         * match Room's exactly: only `updatedAt` and `deleted` of transactions carry SQL defaults.
+         */
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE accounts (" +
+                        "id TEXT NOT NULL, " +
+                        "name TEXT NOT NULL, " +
+                        "icon TEXT NOT NULL, " +
+                        "currency TEXT NOT NULL, " +
+                        "openingBalanceMinor INTEGER NOT NULL, " +
+                        "sortOrder INTEGER NOT NULL, " +
+                        "updatedAt INTEGER NOT NULL, " +
+                        "deleted INTEGER NOT NULL, " +
+                        "synced INTEGER NOT NULL, " +
+                        "PRIMARY KEY(id))",
+                )
+                val default = DefaultAccounts.list().single()
+                db.execSQL(
+                    "INSERT INTO accounts " +
+                        "(id, name, icon, currency, openingBalanceMinor, sortOrder, updatedAt, deleted, synced) " +
+                        "VALUES (?, ?, ?, ?, 0, 0, 0, 0, 1)",
+                    arrayOf(default.id, default.name, default.icon, default.currency),
+                )
+
+                db.execSQL(
+                    "CREATE TABLE transactions_new (" +
+                        "id TEXT NOT NULL, " +
+                        "amountMinor INTEGER NOT NULL, " +
+                        "type TEXT NOT NULL, " +
+                        "categoryId TEXT, " +
+                        "accountId TEXT NOT NULL, " +
+                        "toAccountId TEXT, " +
+                        "toAmountMinor INTEGER, " +
+                        "timestamp INTEGER NOT NULL, " +
+                        "note TEXT, " +
+                        "updatedAt INTEGER NOT NULL DEFAULT 0, " +
+                        "deleted INTEGER NOT NULL DEFAULT 0, " +
+                        "synced INTEGER NOT NULL, " +
+                        "PRIMARY KEY(id))",
+                )
+                // Both devices assign the same account here, so nothing needs to be re-synced.
+                db.execSQL(
+                    "INSERT INTO transactions_new " +
+                        "(id, amountMinor, type, categoryId, accountId, toAccountId, toAmountMinor, " +
+                        "timestamp, note, updatedAt, deleted, synced) " +
+                        "SELECT id, amountMinor, type, categoryId, ?, NULL, NULL, " +
+                        "timestamp, note, updatedAt, deleted, synced FROM transactions",
+                    arrayOf(default.id),
+                )
+                db.execSQL("DROP TABLE transactions")
+                db.execSQL("ALTER TABLE transactions_new RENAME TO transactions")
+            }
+        }
+
         @Volatile
         private var instance: AppDatabase? = null
 
@@ -74,7 +140,7 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "money_time.db",
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { instance = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build().also { instance = it }
             }
     }
 }

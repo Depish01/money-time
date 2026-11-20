@@ -93,7 +93,9 @@ fun TransactionEditorScreen(
     LaunchedEffect(transactionId) {
         if (transactionId == null) return@LaunchedEffect
         val transaction = viewModel.loadTransaction(transactionId)
-        if (transaction == null) {
+        // TODO(accounts, stage 3): transfers get an editor of their own. This one knows only
+        //  expense and income, and saving a transfer through it would require a category.
+        if (transaction == null || transaction.type == TransactionType.TRANSFER.storageValue) {
             onClose()
             return@LaunchedEffect
         }

@@ -1,10 +1,13 @@
 package dev.depish.money_time.icons
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AttachMoney
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.Checkroom
+import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.ChildCare
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.DirectionsBus
@@ -20,6 +23,7 @@ import androidx.compose.material.icons.filled.LocalPharmacy
 import androidx.compose.material.icons.filled.LocalTaxi
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Pets
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Restaurant
@@ -73,9 +77,21 @@ private val iconsByName: Map<String, ImageVector> = linkedMapOf(
     "Work" to Icons.Filled.Work,
     "Savings" to Icons.Filled.Savings,
     "MoreHoriz" to Icons.Filled.MoreHoriz,
+    // Accounts. In the same map so that one lookup resolves any stored icon name.
+    "AccountBalanceWallet" to Icons.Filled.AccountBalanceWallet,
+    "CreditCard" to Icons.Filled.CreditCard,
+    "Payments" to Icons.Filled.Payments,
+    "AccountBalance" to Icons.Filled.AccountBalance,
 )
 
+/** Account icons first: what a card, cash or a bank looks like. */
+val accountIconNames: List<String> =
+    listOf("AccountBalanceWallet", "CreditCard", "Payments", "AccountBalance", "Savings", "PhoneAndroid", "Work")
+
+// Declared before categoryIconNames on purpose: top-level properties initialise in file order.
+private val accountOnlyIcons = setOf("AccountBalanceWallet", "CreditCard", "Payments", "AccountBalance")
+
 /** Every icon a category can be given, in the order the picker shows them. */
-val categoryIconNames: List<String> = iconsByName.keys.toList()
+val categoryIconNames: List<String> = iconsByName.keys.filterNot { it in accountOnlyIcons }
 
 fun categoryIconFor(iconName: String): ImageVector = iconsByName[iconName] ?: Icons.Filled.MoreHoriz

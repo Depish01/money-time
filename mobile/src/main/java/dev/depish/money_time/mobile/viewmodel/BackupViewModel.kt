@@ -48,7 +48,7 @@ class BackupViewModel(private val repository: FinanceRepository) : ViewModel() {
 
     fun exportCsv(resolver: ContentResolver, uri: Uri) = runFileJob("Не удалось сохранить файл") {
         val snapshot = repository.backupSnapshot()
-        val csv = CsvExport.build(snapshot.transactions, snapshot.categories)
+        val csv = CsvExport.build(snapshot.transactions, snapshot.categories, snapshot.accounts)
         resolver.writeText(uri, csv)
         "Экспортировано записей: ${snapshot.transactions.count { !it.deleted }}"
     }

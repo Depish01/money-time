@@ -26,7 +26,20 @@ data class TransactionEntity(
      */
     val amountMinor: Long,
     val type: String,
-    val categoryId: String,
+    /** Null only for a [TransactionType.TRANSFER]: moving money between own accounts has no category. */
+    val categoryId: String?,
+    /**
+     * The account the money left (expense, transfer) or arrived at (income); [amountMinor] is in
+     * its currency. Since schema v4.
+     */
+    val accountId: String,
+    /** Transfers only: where the money went. */
+    val toAccountId: String? = null,
+    /**
+     * Transfers only: what arrived, in [toAccountId]'s currency. Entered by hand rather than
+     * derived from an exchange rate — the bank's rate and fee are only known from the statement.
+     */
+    val toAmountMinor: Long? = null,
     val timestamp: Long,
     val note: String? = null,
     /** Wall-clock time of the last local edit. Conflicts between devices are resolved on it. */

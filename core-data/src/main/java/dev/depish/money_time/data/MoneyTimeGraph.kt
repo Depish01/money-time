@@ -20,7 +20,7 @@ object MoneyTimeGraph {
             repository ?: run {
                 val appContext = context.applicationContext
                 val database = AppDatabase.getInstance(appContext)
-                FinanceRepository(database.transactionDao(), database.categoryDao()) {
+                FinanceRepository(database.transactionDao(), database.categoryDao(), database.accountDao()) {
                     // Resolved lazily: the sync manager needs the repository that is being built here.
                     syncManager(appContext).requestPush()
                 }.also { repository = it }

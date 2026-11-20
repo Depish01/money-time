@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,8 +36,18 @@ fun TransactionRow(
 ) {
     val revealState = rememberRevealState()
     val isExpense = transaction.type == TransactionType.EXPENSE.storageValue
-    val amountColor = if (isExpense) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-    val sign = if (isExpense) "-" else "+"
+    val isTransfer = transaction.type == TransactionType.TRANSFER.storageValue
+    // A transfer moves money between own accounts: neutral colour and no sign.
+    val amountColor = when {
+        isTransfer -> MaterialTheme.colorScheme.onSurface
+        isExpense -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.primary
+    }
+    val sign = when {
+        isTransfer -> ""
+        isExpense -> "-"
+        else -> "+"
+    }
 
     SwipeToReveal(
         revealState = revealState,
@@ -57,8 +68,8 @@ fun TransactionRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Icon(
-                    imageVector = categoryIconFor(category?.icon ?: ""),
-                    contentDescription = category?.name ?: "",
+                    imageVector = if (isTransfer) Icons.Filled.SwapHoriz else categoryIconFor(category?.icon ?: ""),
+                    contentDescription = if (isTransfer) "Перевод" else category?.name ?: "",
                     modifier = Modifier.size(20.dp),
                 )
                 Column(modifier = Modifier.weight(1f)) {
@@ -70,7 +81,7 @@ fun TransactionRow(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = category?.name ?: "",
+                        text = if (isTransfer) "Перевод" else category?.name ?: "",
                         fontSize = 10.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

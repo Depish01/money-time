@@ -74,7 +74,7 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
         repository.categoriesIncludingArchived,
     ) { transactions, categories ->
         val categoriesById = categories.associateBy { it.id }
-        transactions.map { transaction -> TransactionUi(transaction, categoriesById[transaction.categoryId]) }
+        transactions.map { transaction -> TransactionUi(transaction, transaction.categoryId?.let(categoriesById::get)) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     fun onDigit(digit: Char) {

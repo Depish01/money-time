@@ -14,6 +14,7 @@ fun interface SyncTrigger {
 class FinanceRepository(
     private val transactionDao: TransactionDao,
     private val categoryDao: CategoryDao,
+    private val accountDao: AccountDao,
     private val syncTrigger: SyncTrigger = SyncTrigger {},
 ) {
     val transactions: Flow<List<TransactionEntity>> = transactionDao.observeRecent()
@@ -23,6 +24,15 @@ class FinanceRepository(
     val categoriesIncludingArchived: Flow<List<CategoryEntity>> = categoryDao.observeEverything()
 
     fun categoriesByType(type: String): Flow<List<CategoryEntity>> = categoryDao.observeByType(type)
+
+    /** Accounts that can be picked for a new record. */
+    val accounts: Flow<List<AccountEntity>> = accountDao.observeActive()
+
+    /** Archived included, for naming the accounts of old records. */
+    val accountsIncludingArchived: Flow<List<AccountEntity>> = accountDao.observeEverything()
+
+    /** Each account's balance in its own currency; see [AccountDao.observeBalances]. */
+    val accountBalances: Flow<List<AccountBalance>> = accountDao.observeBalances()
 
     fun totalSince(type: String, fromMillis: Long): Flow<Long> =
         transactionDao.observeTotalSince(type, fromMillis)
@@ -47,12 +57,45 @@ class FinanceRepository(
         categoryId: String,
         timestamp: Long = System.currentTimeMillis(),
         note: String? = null,
+        accountId: String = DefaultAccounts.DEFAULT_ACCOUNT_ID,
     ) {
         transactionDao.insert(
             TransactionEntity(
                 amountMinor = amountMinor,
                 type = type,
                 categoryId = categoryId,
+                accountId = accountId,
+                timestamp = timestamp,
+                note = note,
+                updatedAt = System.currentTimeMillis(),
+            ),
+        )
+        syncTrigger.onLocalChange()
+    }
+
+    /**
+     * One row, not a pair of linked expense/income rows: the sync delivers rows one by one, and a
+     * pair could arrive half, making money vanish from one account without appearing in the other.
+     * [toAmountMinor] is what reached [toAccountId], in its currency — equal to [amountMinor] for
+     * accounts in the same currency.
+     */
+    suspend fun addTransfer(
+        fromAccountId: String,
+        amountMinor: Long,
+        toAccountId: String,
+        toAmountMinor: Long,
+        timestamp: Long = System.currentTimeMillis(),
+        note: String? = null,
+    ) {
+        require(fromAccountId != toAccountId) { "A transfer needs two different accounts" }
+        transactionDao.insert(
+            TransactionEntity(
+                amountMinor = amountMinor,
+                type = TransactionType.TRANSFER.storageValue,
+                categoryId = null,
+                accountId = fromAccountId,
+                toAccountId = toAccountId,
+                toAmountMinor = toAmountMinor,
                 timestamp = timestamp,
                 note = note,
                 updatedAt = System.currentTimeMillis(),
@@ -144,11 +187,62 @@ class FinanceRepository(
         updateCategories(changed)
     }
 
+    // --- accounts: like categories, edited on the phone only and synced out to the watch ---
+
+    /** Appended at the end of the list; returns the new account's id. */
+    suspend fun addAccount(name: String, icon: String, currency: String, openingBalanceMinor: Long): String {
+        val id = "acc_" + UUID.randomUUID().toString()
+        accountDao.insert(
+            AccountEntity(
+                id = id,
+                name = name,
+                icon = icon,
+                currency = currency,
+                openingBalanceMinor = openingBalanceMinor,
+                sortOrder = (accountDao.maxSortOrder() ?: -1) + 1,
+                updatedAt = System.currentTimeMillis(),
+                deleted = false,
+                synced = false,
+            ),
+        )
+        syncTrigger.onLocalChange()
+        return id
+    }
+
+    /**
+     * The single path for editing accounts. Callers must not change [AccountEntity.currency] once
+     * the account has records: their amounts are in the old currency and would silently change value.
+     */
+    suspend fun updateAccounts(accounts: List<AccountEntity>) {
+        if (accounts.isEmpty()) return
+        val now = System.currentTimeMillis()
+        accountDao.update(accounts.map { it.copy(updatedAt = now, synced = false) })
+        syncTrigger.onLocalChange()
+    }
+
+    /** Archived, never deleted: past records still need the account's name and currency. */
+    suspend fun setAccountArchived(id: String, archived: Boolean) {
+        val current = accountDao.findById(id) ?: return
+        if (current.deleted == archived) return
+        updateAccounts(listOf(current.copy(deleted = archived)))
+    }
+
+    /** [orderedIds] is the full list of accounts in their new order. */
+    suspend fun reorderAccounts(orderedIds: List<String>) {
+        val byId = accountDao.findByIds(orderedIds).associateBy { it.id }
+        val changed = orderedIds.filter { it in byId }.mapIndexedNotNull { index, id ->
+            val account = byId.getValue(id)
+            if (account.sortOrder == index) null else account.copy(sortOrder = index)
+        }
+        updateAccounts(changed)
+    }
+
     // --- backup ---
 
-    /** Everything, archived categories and deleted transactions included; see [BackupFormat]. */
+    /** Everything, archived categories and accounts and deleted transactions included; see [BackupFormat]. */
     suspend fun backupSnapshot(): BackupContents = BackupContents(
         exportedAt = System.currentTimeMillis(),
+        accounts = accountDao.all(),
         categories = categoryDao.all(),
         transactions = transactionDao.all(),
     )
@@ -158,27 +252,28 @@ class FinanceRepository(
      * thousands of ids, more than SQLite on API 29 accepts in one `IN (...)` list (999).
      */
     suspend fun planRestore(contents: BackupContents): RestorePlan =
-        RestorePlan.of(contents, categoryDao.all(), transactionDao.all())
+        RestorePlan.of(contents, accountDao.all(), categoryDao.all(), transactionDao.all())
 
     /**
      * Writes what [planRestore] would, re-planned against the current state in case the sync
-     * changed something while the confirmation dialog was open. The two upserts are not one
+     * changed something while the confirmation dialog was open. The upserts are not one
      * transaction, and do not need to be: the merge is idempotent, so restoring again after an
      * interruption completes the job. The rows come in unsynced, so they also reach the watch.
      */
     suspend fun applyRestore(contents: BackupContents): RestorePlan {
         val plan = planRestore(contents)
+        if (plan.accounts.isNotEmpty()) accountDao.upsert(plan.accounts)
         if (plan.categories.isNotEmpty()) categoryDao.upsert(plan.categories)
         if (plan.transactions.isNotEmpty()) transactionDao.upsert(plan.transactions)
         if (!plan.isEmpty) syncTrigger.onLocalChange()
         return plan
     }
 
-    suspend fun seedDefaultCategoriesIfNeeded() {
-        if (categoryDao.count() == 0) {
-            // The seed list is identical on both devices, so it is marked synced and never pushed.
-            categoryDao.insertAll(DefaultCategories.list())
-        }
+    /** The seed lists are identical on both devices, so they are marked synced and never pushed. */
+    suspend fun seedDefaultsIfNeeded() {
+        if (categoryDao.count() == 0) categoryDao.insertAll(DefaultCategories.list())
+        // A database migrated to v4 already has it; a fresh install gets it here.
+        if (accountDao.count() == 0) accountDao.insertAll(DefaultAccounts.list())
     }
 
     // --- used by the Data Layer sync ---
@@ -194,6 +289,13 @@ class FinanceRepository(
 
     suspend fun markCategoriesSynced(ids: List<String>) {
         if (ids.isNotEmpty()) categoryDao.markSynced(ids)
+    }
+
+    /** Every account, archived ones included: published as state like the categories. */
+    suspend fun allAccounts(): List<AccountEntity> = accountDao.all()
+
+    suspend fun markAccountsSynced(ids: List<String>) {
+        if (ids.isNotEmpty()) accountDao.markSynced(ids)
     }
 
     /**
@@ -220,5 +322,10 @@ class FinanceRepository(
      */
     suspend fun applyRemoteCategories(remote: List<CategoryEntity>) {
         if (remote.isNotEmpty()) categoryDao.upsert(remote)
+    }
+
+    /** Satellite only, taken as-is for the same reason as [applyRemoteCategories]. */
+    suspend fun applyRemoteAccounts(remote: List<AccountEntity>) {
+        if (remote.isNotEmpty()) accountDao.upsert(remote)
     }
 }

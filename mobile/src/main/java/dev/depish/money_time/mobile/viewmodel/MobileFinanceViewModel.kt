@@ -32,6 +32,10 @@ data class TransactionUi(
     val category: CategoryEntity?,
 ) {
     val isExpense: Boolean get() = transaction.type == EXPENSE
+    val isIncome: Boolean get() = transaction.type == INCOME
+
+    /** Neither spent nor earned; excluded from every expense and income total. */
+    val isTransfer: Boolean get() = transaction.type == TransactionType.TRANSFER.storageValue
 }
 
 /** One day of the journal: the header carries the day's own totals. */
@@ -79,13 +83,13 @@ class MobileFinanceViewModel(private val repository: FinanceRepository) : ViewMo
     ) { transactions, categories ->
         val categoriesById = categories.associateBy { it.id }
         transactions
-            .map { TransactionUi(it, categoriesById[it.categoryId]) }
+            .map { TransactionUi(it, it.categoryId?.let(categoriesById::get)) }
             .groupBy { startOfDay(it.transaction.timestamp) }
             .map { (dayStart, items) ->
                 DayGroup(
                     label = formatDayLabel(dayStart),
                     expense = items.filter { it.isExpense }.sumOf { it.transaction.amountMinor },
-                    income = items.filterNot { it.isExpense }.sumOf { it.transaction.amountMinor },
+                    income = items.filter { it.isIncome }.sumOf { it.transaction.amountMinor },
                     items = items,
                 )
             }

@@ -7,6 +7,7 @@ import android.util.Log
 import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.PutDataRequest
 import com.google.android.gms.wearable.Wearable
+import dev.depish.money_time.data.AccountEntity
 import dev.depish.money_time.data.CategoryEntity
 import dev.depish.money_time.data.FinanceRepository
 import dev.depish.money_time.data.TransactionEntity
@@ -66,7 +67,10 @@ class SyncManager internal constructor(
     }
 
     suspend fun push() = pushLock.withLock {
-        if (isMaster) pushCategories()
+        if (isMaster) {
+            pushAccounts()
+            pushCategories()
+        }
         pushTransactions()
     }
 
@@ -98,6 +102,17 @@ class SyncManager internal constructor(
         repository.markCategoriesSynced(all.map { it.id })
     }
 
+    /** Same as [pushCategories]: the whole set as state, archived accounts included. */
+    private suspend fun pushAccounts() {
+        val all = repository.allAccounts()
+        for (account in all) {
+            val request = PutDataMapRequest.create(SyncPaths.ACCOUNT_PREFIX + account.id)
+            request.dataMap.putAll(account.toDataMap())
+            dataClient.putDataItem(request.asPutDataRequest().setUrgent()).await()
+        }
+        repository.markAccountsSynced(all.map { it.id })
+    }
+
     /**
      * Applies a batch received from the other device and acknowledges the transactions in it.
      * [sourceNodeId] is the node the DataItems came from, taken from their URI authority.
@@ -105,9 +120,12 @@ class SyncManager internal constructor(
     suspend fun applyIncoming(payload: IncomingBatch, sourceNodeId: String) {
         val transactions = payload.transactions
         val categories = payload.categories
+        val accounts = payload.accounts
 
+        // Accounts first: an incoming transaction may name an account the watch has not seen yet.
+        // Accounts and categories are the master's own state; it never takes them from the satellite.
+        if (!isMaster) repository.applyRemoteAccounts(accounts)
         repository.applyRemoteTransactions(transactions, preferRemoteOnTie = !isMaster)
-        // Categories are the master's own state; it never takes them from the satellite.
         if (!isMaster) repository.applyRemoteCategories(categories)
 
         if (transactions.isNotEmpty()) {
@@ -123,7 +141,7 @@ class SyncManager internal constructor(
                 Log.w(TAG, "ack failed for ${ids.size} transaction(s)", it)
             }
         }
-        Log.d(TAG, "applied ${transactions.size} transaction(s), ${categories.size} category(ies)")
+        Log.d(TAG, "applied ${transactions.size} transaction(s), ${categories.size} category(ies), ${accounts.size} account(s)")
     }
 
     /** The other device confirmed it stored these, so stop tracking them and clear the outbox. */
@@ -146,6 +164,7 @@ class SyncManager internal constructor(
     class IncomingBatch(
         val transactions: List<TransactionEntity>,
         val categories: List<CategoryEntity>,
+        val accounts: List<AccountEntity>,
     )
 
 }
