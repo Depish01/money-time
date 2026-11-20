@@ -87,7 +87,7 @@ fun TransactionRow(
         },
         trailingContent = {
             Text(
-                text = "$sign${formatAmount(entry.transaction.amountMinor)}",
+                text = "$sign${formatAmount(entry.transaction.amountMinor, entry.currency)}",
                 color = amountColor,
                 fontWeight = FontWeight.Medium,
                 style = MaterialTheme.typography.titleMedium,

@@ -1,6 +1,7 @@
 package dev.depish.money_time.data
 
 import android.content.Context
+import dev.depish.money_time.rates.ExchangeRateUpdater
 import dev.depish.money_time.sync.SyncManager
 
 /**
@@ -20,11 +21,25 @@ object MoneyTimeGraph {
             repository ?: run {
                 val appContext = context.applicationContext
                 val database = AppDatabase.getInstance(appContext)
-                FinanceRepository(database.transactionDao(), database.categoryDao(), database.accountDao()) {
+                FinanceRepository(
+                    database.transactionDao(),
+                    database.categoryDao(),
+                    database.accountDao(),
+                    database.exchangeRateDao(),
+                ) {
                     // Resolved lazily: the sync manager needs the repository that is being built here.
                     syncManager(appContext).requestPush()
                 }.also { repository = it }
             }
+        }
+
+    @Volatile
+    private var rateUpdater: ExchangeRateUpdater? = null
+
+    /** Phone only; the watch receives rates through the sync. */
+    fun rateUpdater(context: Context): ExchangeRateUpdater =
+        rateUpdater ?: synchronized(this) {
+            rateUpdater ?: ExchangeRateUpdater(repository(context)).also { rateUpdater = it }
         }
 
     fun syncManager(context: Context): SyncManager =

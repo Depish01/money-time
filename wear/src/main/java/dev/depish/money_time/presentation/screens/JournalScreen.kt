@@ -37,6 +37,7 @@ fun JournalScreen(viewModel: FinanceViewModel) {
                     TransactionRow(
                         transaction = entry.transaction,
                         category = entry.category,
+                        currency = entry.currency,
                         onDelete = { viewModel.deleteTransaction(entry.transaction) },
                     )
                 }

@@ -3,11 +3,15 @@ package dev.depish.money_time.mobile.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import dev.depish.money_time.data.AccountEntity
 import dev.depish.money_time.data.CategoryEntity
 import dev.depish.money_time.data.FinanceRepository
 import dev.depish.money_time.data.TransactionEntity
 import dev.depish.money_time.data.TransactionType
+import dev.depish.money_time.format.ConvertedTotal
+import dev.depish.money_time.format.Currencies
 import dev.depish.money_time.format.formatDayLabel
+import dev.depish.money_time.rates.CurrencyAmount
 import java.time.Instant
 import java.time.YearMonth
 import java.time.ZoneId
@@ -30,38 +34,49 @@ private val INCOME = TransactionType.INCOME.storageValue
 data class TransactionUi(
     val transaction: TransactionEntity,
     val category: CategoryEntity?,
+    val account: AccountEntity?,
+    /** Transfers only. */
+    val toAccount: AccountEntity? = null,
 ) {
     val isExpense: Boolean get() = transaction.type == EXPENSE
     val isIncome: Boolean get() = transaction.type == INCOME
 
     /** Neither spent nor earned; excluded from every expense and income total. */
     val isTransfer: Boolean get() = transaction.type == TransactionType.TRANSFER.storageValue
+
+    /** The currency [TransactionEntity.amountMinor] is in. Base until the account has synced in. */
+    val currency: String get() = account?.currency ?: Currencies.BASE
 }
 
-/** One day of the journal: the header carries the day's own totals. */
+/**
+ * One day of the journal: the header carries the day's own totals, converted into the base
+ * currency. Each row in [items] keeps its own currency.
+ */
 data class DayGroup(
     val label: String,
-    val expense: Long,
-    val income: Long,
+    val expense: ConvertedTotal,
+    val income: ConvertedTotal,
     val items: List<TransactionUi>,
 )
 
-/** All amounts in kopecks. */
-data class MonthSummary(val expense: Long, val income: Long) {
-    val balance: Long get() = income - expense
+data class MonthSummary(val expense: ConvertedTotal, val income: ConvertedTotal) {
+    val balance: ConvertedTotal get() = income - expense
+
+    /** Currencies left out of the totals for lack of a rate. */
+    val missingCurrencies: Set<String> get() = expense.missingCurrencies + income.missingCurrencies
 }
 
 data class CategoryStat(
     val categoryId: String,
     val name: String,
     val icon: String,
-    val total: Long,
+    val total: ConvertedTotal,
     val count: Int,
     /** Share of the month's total for this type, 0f..1f. Drives the bar width. */
     val share: Float,
 )
 
-data class StatsUi(val total: Long, val rows: List<CategoryStat>)
+data class StatsUi(val total: ConvertedTotal, val rows: List<CategoryStat>)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MobileFinanceViewModel(private val repository: FinanceRepository) : ViewModel() {
@@ -80,16 +95,28 @@ class MobileFinanceViewModel(private val repository: FinanceRepository) : ViewMo
     val journal: StateFlow<List<DayGroup>> = combine(
         repository.transactions,
         repository.categoriesIncludingArchived,
-    ) { transactions, categories ->
+        repository.accountsIncludingArchived,
+        repository.converter,
+    ) { transactions, categories, accounts, converter ->
         val categoriesById = categories.associateBy { it.id }
+        val accountsById = accounts.associateBy { it.id }
         transactions
-            .map { TransactionUi(it, it.categoryId?.let(categoriesById::get)) }
+            .map {
+                TransactionUi(
+                    transaction = it,
+                    category = it.categoryId?.let(categoriesById::get),
+                    account = accountsById[it.accountId],
+                    toAccount = it.toAccountId?.let(accountsById::get),
+                )
+            }
             .groupBy { startOfDay(it.transaction.timestamp) }
             .map { (dayStart, items) ->
+                fun total(rows: List<TransactionUi>) =
+                    converter.total(rows.map { CurrencyAmount(it.currency, it.transaction.amountMinor) })
                 DayGroup(
                     label = formatDayLabel(dayStart),
-                    expense = items.filter { it.isExpense }.sumOf { it.transaction.amountMinor },
-                    income = items.filter { it.isIncome }.sumOf { it.transaction.amountMinor },
+                    expense = total(items.filter { it.isExpense }),
+                    income = total(items.filter { it.isIncome }),
                     items = items,
                 )
             }
@@ -99,11 +126,11 @@ class MobileFinanceViewModel(private val repository: FinanceRepository) : ViewMo
         .flatMapLatest { month ->
             val (from, until) = month.bounds()
             combine(
-                repository.totalBetween(EXPENSE, from, until),
-                repository.totalBetween(INCOME, from, until),
+                repository.convertedTotal(EXPENSE, from, until),
+                repository.convertedTotal(INCOME, from, until),
             ) { expense, income -> MonthSummary(expense, income) }
         }
-        .stateInWhileSubscribed(MonthSummary(0L, 0L))
+        .stateInWhileSubscribed(MonthSummary(ConvertedTotal.ZERO, ConvertedTotal.ZERO))
 
     private val _selectedMonth = MutableStateFlow(YearMonth.now())
     val selectedMonth: StateFlow<YearMonth> = _selectedMonth.asStateFlow()
@@ -117,26 +144,41 @@ class MobileFinanceViewModel(private val repository: FinanceRepository) : ViewMo
             combine(
                 repository.categoryTotals(type, from, until),
                 repository.categoriesIncludingArchived,
-            ) { totals, categories ->
+                repository.converter,
+            ) { totals, categories, converter ->
                 val categoriesById = categories.associateBy { it.id }
-                val total = totals.sumOf { it.total }
+                // SQL splits each category by currency; one bar per category is what the screen shows.
+                val perCategory = totals.groupBy { it.categoryId }.map { (categoryId, rows) ->
+                    Triple(
+                        categoryId,
+                        converter.total(rows.map { CurrencyAmount(it.currency, it.total) }),
+                        rows.sumOf { it.count },
+                    )
+                }
+                val total = perCategory.fold(ConvertedTotal.ZERO) { sum, (_, categoryTotal, _) -> sum + categoryTotal }
                 StatsUi(
                     total = total,
-                    rows = totals.map { row ->
-                        val category = categoriesById[row.categoryId]
-                        CategoryStat(
-                            categoryId = row.categoryId,
-                            name = category?.name ?: "Без категории",
-                            icon = category?.icon.orEmpty(),
-                            total = row.total,
-                            count = row.count,
-                            share = if (total > 0L) (row.total.toDouble() / total).toFloat() else 0f,
-                        )
-                    },
+                    rows = perCategory
+                        .sortedByDescending { (_, categoryTotal, _) -> categoryTotal.baseMinor }
+                        .map { (categoryId, categoryTotal, count) ->
+                            val category = categoriesById[categoryId]
+                            CategoryStat(
+                                categoryId = categoryId,
+                                name = category?.name ?: "Без категории",
+                                icon = category?.icon.orEmpty(),
+                                total = categoryTotal,
+                                count = count,
+                                share = if (total.baseMinor > 0L) {
+                                    (categoryTotal.baseMinor.toDouble() / total.baseMinor).toFloat()
+                                } else {
+                                    0f
+                                },
+                            )
+                        },
                 )
             }
         }
-        .stateInWhileSubscribed(StatsUi(0L, emptyList()))
+        .stateInWhileSubscribed(StatsUi(ConvertedTotal.ZERO, emptyList()))
 
     fun showMonth(month: YearMonth) {
         // Nothing has been booked in the future, so the picker stops at the current month.

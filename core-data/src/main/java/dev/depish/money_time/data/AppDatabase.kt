@@ -8,14 +8,20 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [TransactionEntity::class, CategoryEntity::class, AccountEntity::class],
-    version = 4,
+    entities = [
+        TransactionEntity::class,
+        CategoryEntity::class,
+        AccountEntity::class,
+        dev.depish.money_time.rates.ExchangeRateEntity::class,
+    ],
+    version = 5,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun transactionDao(): TransactionDao
     abstract fun categoryDao(): CategoryDao
     abstract fun accountDao(): AccountDao
+    abstract fun exchangeRateDao(): dev.depish.money_time.rates.ExchangeRateDao
 
     companion object {
         /** v2 adds the columns the phone/watch sync needs: tombstones, edit time, dial order. */
@@ -131,6 +137,21 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** v5 adds the exchange rate cache. Nothing to migrate: the phone fetches the rates anew. */
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE exchange_rates (" +
+                        "currency TEXT NOT NULL, " +
+                        "scale INTEGER NOT NULL, " +
+                        "rate TEXT NOT NULL, " +
+                        "date TEXT NOT NULL, " +
+                        "fetchedAt INTEGER NOT NULL, " +
+                        "PRIMARY KEY(currency))",
+                )
+            }
+        }
+
         @Volatile
         private var instance: AppDatabase? = null
 
@@ -140,7 +161,7 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "money_time.db",
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build().also { instance = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build().also { instance = it }
             }
     }
 }

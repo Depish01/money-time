@@ -9,7 +9,7 @@ package dev.depish.money_time.data
  */
 object DefaultAccounts {
     const val DEFAULT_ACCOUNT_ID = "acc_default"
-    const val BASE_CURRENCY = "BYN"
+    const val BASE_CURRENCY = dev.depish.money_time.format.Currencies.BASE
 
     fun list(): List<AccountEntity> = listOf(
         AccountEntity(

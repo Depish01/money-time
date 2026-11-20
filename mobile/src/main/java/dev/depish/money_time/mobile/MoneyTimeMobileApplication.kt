@@ -19,6 +19,9 @@ class MoneyTimeMobileApplication : Application() {
             repository.seedDefaultsIfNeeded()
             // The phone is the master: this also republishes the authoritative category set.
             MoneyTimeGraph.syncManager(this@MoneyTimeMobileApplication).requestPush()
+            // After the push, which must not wait out a network timeout when offline. Rates are needed
+            // for totals in foreign currencies; refetched only when 6 hours old, and pushed on arrival.
+            MoneyTimeGraph.rateUpdater(this@MoneyTimeMobileApplication).refreshIfStale()
         }
     }
 }

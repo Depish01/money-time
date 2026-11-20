@@ -7,6 +7,8 @@ import dev.depish.money_time.data.CategoryEntity
 import dev.depish.money_time.data.FinanceRepository
 import dev.depish.money_time.data.TransactionEntity
 import dev.depish.money_time.data.TransactionType
+import dev.depish.money_time.format.ConvertedTotal
+import dev.depish.money_time.format.Currencies
 import dev.depish.money_time.format.parseAmountMinor
 import java.time.LocalDate
 import java.time.ZoneId
@@ -63,18 +65,26 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    /** Kopecks. */
-    val todayExpenses: StateFlow<Long> = startOfTodayUpdates()
-        .flatMapLatest { startOfDay -> repository.totalSince(EXPENSE, startOfDay) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0L)
+    /** In the base currency; expenses from foreign-currency accounts are converted at the rates the phone sent. */
+    val todayExpenses: StateFlow<ConvertedTotal> = startOfTodayUpdates()
+        .flatMapLatest { startOfDay -> repository.convertedTotal(EXPENSE, startOfDay) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ConvertedTotal.ZERO)
 
     val recentTransactions: StateFlow<List<TransactionUi>> = combine(
         repository.transactions,
-        // Archived categories included: an old expense keeps its icon after the phone archives it.
+        // Archived ones included: an old expense keeps its icon and currency after the phone archives them.
         repository.categoriesIncludingArchived,
-    ) { transactions, categories ->
+        repository.accountsIncludingArchived,
+    ) { transactions, categories, accounts ->
         val categoriesById = categories.associateBy { it.id }
-        transactions.map { transaction -> TransactionUi(transaction, transaction.categoryId?.let(categoriesById::get)) }
+        val accountsById = accounts.associateBy { it.id }
+        transactions.map { transaction ->
+            TransactionUi(
+                transaction = transaction,
+                category = transaction.categoryId?.let(categoriesById::get),
+                currency = accountsById[transaction.accountId]?.currency ?: Currencies.BASE,
+            )
+        }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     fun onDigit(digit: Char) {

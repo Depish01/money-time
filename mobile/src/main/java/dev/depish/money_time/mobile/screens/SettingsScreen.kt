@@ -12,6 +12,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.CurrencyExchange
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material3.AlertDialog
@@ -36,21 +38,25 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.depish.money_time.format.Currencies
 import dev.depish.money_time.format.formatDateTime
-import dev.depish.money_time.mobile.viewmodel.BackupViewModel
+import dev.depish.money_time.rates.ExchangeRateEntity
+import dev.depish.money_time.mobile.viewmodel.SettingsViewModel
 import dev.depish.money_time.mobile.viewmodel.PendingRestore
 import java.time.LocalDate
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
-    viewModel: BackupViewModel,
+    viewModel: SettingsViewModel,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val resolver = LocalContext.current.contentResolver
     val busy by viewModel.busy.collectAsStateWithLifecycle()
     val pendingRestore by viewModel.pendingRestore.collectAsStateWithLifecycle()
+    val rates by viewModel.rates.collectAsStateWithLifecycle()
+    val refreshingRates by viewModel.refreshingRates.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(viewModel) {
@@ -89,9 +95,26 @@ fun SettingsScreen(
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState()),
         ) {
-            if (busy) {
+            if (busy || refreshingRates) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
+
+            SectionHeader("Курсы валют")
+            SettingsItem(
+                icon = Icons.Filled.CurrencyExchange,
+                title = "Курсы НБРБ",
+                description = ratesDescription(rates),
+                enabled = !refreshingRates,
+                onClick = viewModel::refreshRates,
+                trailing = { Icon(Icons.Filled.Refresh, contentDescription = "Обновить курсы") },
+            )
+            Text(
+                text = "По ним итоги и статистика пересчитываются в белорусские рубли. " +
+                    "Пересчитанные суммы помечены «≈». Курсы обновляются сами при запуске приложения.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
 
             SectionHeader("Данные")
             SettingsItem(
@@ -182,11 +205,24 @@ private fun SettingsItem(
     description: String,
     enabled: Boolean,
     onClick: () -> Unit,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     ListItem(
         modifier = Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick),
         leadingContent = { Icon(icon, contentDescription = null) },
         headlineContent = { Text(title) },
         supportingContent = { Text(description) },
+        trailingContent = trailing,
     )
+}
+
+/** "На 20.11.2026: $ 3,2405 · € 3,5120 · 100 ₽ 3,4810", or why there is nothing to show. */
+private fun ratesDescription(rates: List<ExchangeRateEntity>): String {
+    if (rates.isEmpty()) return "Ещё не загружены. Нажмите, чтобы загрузить"
+    val date = rates.maxOf { it.date }.split('-').reversed().joinToString(".")
+    val shown = rates.take(3).joinToString(" · ") { rate ->
+        val units = if (rate.scale == 1) "" else "${rate.scale} "
+        "$units${Currencies.label(rate.currency)} ${rate.rate.replace('.', ',')}"
+    }
+    return "На $date: $shown"
 }

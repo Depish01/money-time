@@ -47,7 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.depish.money_time.data.TransactionEntity
 import dev.depish.money_time.data.TransactionType
-import dev.depish.money_time.format.CURRENCY_LABEL
+import dev.depish.money_time.format.Currencies
 import dev.depish.money_time.format.MAX_AMOUNT_INTEGER_DIGITS
 import dev.depish.money_time.format.formatAmountInput
 import dev.depish.money_time.format.formatDateTime
@@ -173,7 +173,7 @@ fun TransactionEditorScreen(
                 onValueChange = { input -> amountText = sanitizeAmountInput(input) },
                 label = { Text("Сумма") },
                 placeholder = { Text("0") },
-                suffix = { Text(CURRENCY_LABEL) },
+                suffix = { Text(Currencies.label(Currencies.BASE)) },
                 singleLine = true,
                 textStyle = TextStyle(
                     fontSize = MaterialTheme.typography.headlineMedium.fontSize,

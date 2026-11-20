@@ -6,26 +6,27 @@ import org.junit.Test
 
 class MoneyTest {
 
+    private val byn = Currencies.label(Currencies.BASE)
     private val nbsp = ' '
 
     @Test
     fun `formats whole rubles with grouped thousands`() {
-        assertEquals("0$nbsp$CURRENCY_LABEL", formatAmount(0))
-        assertEquals("999$nbsp$CURRENCY_LABEL", formatAmount(99_900))
-        assertEquals("1${nbsp}234$nbsp$CURRENCY_LABEL", formatAmount(123_400))
-        assertEquals("12${nbsp}500$nbsp$CURRENCY_LABEL", formatAmount(1_250_000))
-        assertEquals("1${nbsp}000${nbsp}000$nbsp$CURRENCY_LABEL", formatAmount(100_000_000))
+        assertEquals("0$nbsp$byn", formatAmount(0))
+        assertEquals("999$nbsp$byn", formatAmount(99_900))
+        assertEquals("1${nbsp}234$nbsp$byn", formatAmount(123_400))
+        assertEquals("12${nbsp}500$nbsp$byn", formatAmount(1_250_000))
+        assertEquals("1${nbsp}000${nbsp}000$nbsp$byn", formatAmount(100_000_000))
     }
 
     @Test
     fun `shows kopecks only when there are any`() {
-        assertEquals("1${nbsp}234,50$nbsp$CURRENCY_LABEL", formatAmount(123_450))
-        assertEquals("0,05$nbsp$CURRENCY_LABEL", formatAmount(5))
+        assertEquals("1${nbsp}234,50$nbsp$byn", formatAmount(123_450))
+        assertEquals("0,05$nbsp$byn", formatAmount(5))
     }
 
     @Test
     fun `negative amounts get a minus sign and bare numbers drop the currency`() {
-        assertEquals("−300$nbsp$CURRENCY_LABEL", formatAmount(-30_000))
+        assertEquals("−300$nbsp$byn", formatAmount(-30_000))
         assertEquals("1${nbsp}234,50", formatAmount(123_450, withCurrency = false))
     }
 

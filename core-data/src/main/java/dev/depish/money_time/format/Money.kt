@@ -10,20 +10,19 @@ const val KOPECKS_PER_RUBLE = 100L
 /** Keeps sums far away from [Long] overflow and the input field to a sane width. */
 const val MAX_AMOUNT_INTEGER_DIGITS = 10
 
-/**
- * Belarusian rubles. Unicode has no sign for BYN (₽ is the Russian ruble), so the label is written
- * out; change it here and every amount in both apps follows.
- */
-const val CURRENCY_LABEL = "руб."
-
 /** Non-breaking, so "12 500 руб." never wraps between the digit groups or before the label. */
 private const val NBSP = ' '
 
 /**
- * "12 500 руб.", "1 234,50 руб.", "−300 руб.". Kopecks are shown only when there are any.
- * [withCurrency] false gives the bare number, for places that are already labelled.
+ * "12 500 руб.", "1 234,50 $", "−300 руб.". Kopecks (cents) are shown only when there are any.
+ * [currency] is an ISO code, see [Currencies]; [withCurrency] false gives the bare number, for
+ * places that are already labelled.
  */
-fun formatAmount(amountMinor: Long, withCurrency: Boolean = true): String {
+fun formatAmount(
+    amountMinor: Long,
+    currency: String = Currencies.BASE,
+    withCurrency: Boolean = true,
+): String {
     val magnitude = if (amountMinor < 0) -amountMinor else amountMinor
     val rubles = magnitude / KOPECKS_PER_RUBLE
     val kopecks = magnitude % KOPECKS_PER_RUBLE
@@ -31,9 +30,16 @@ fun formatAmount(amountMinor: Long, withCurrency: Boolean = true): String {
         if (amountMinor < 0) append('−')
         append(groupThousands(rubles))
         if (kopecks != 0L) append(',').append(kopecks.toString().padStart(2, '0'))
-        if (withCurrency) append(NBSP).append(CURRENCY_LABEL)
+        if (withCurrency) append(NBSP).append(Currencies.label(currency))
     }
 }
+
+/**
+ * A total in [Currencies.BASE]. "≈ " marks one that includes amounts converted from another
+ * currency, since the rate of the day is not the rate the money actually moved at.
+ */
+fun formatTotal(total: ConvertedTotal, withCurrency: Boolean = true): String =
+    (if (total.approximate) "≈ " else "") + formatAmount(total.baseMinor, withCurrency = withCurrency)
 
 /** The value an edit field starts from: "1234,50" or "1234" — no grouping, no currency sign. */
 fun formatAmountInput(amountMinor: Long): String {

@@ -6,6 +6,7 @@ import dev.depish.money_time.data.AccountEntity
 import dev.depish.money_time.data.DefaultAccounts
 import dev.depish.money_time.data.TransactionEntity
 import dev.depish.money_time.data.TransactionType
+import dev.depish.money_time.rates.ExchangeRateEntity
 import dev.depish.money_time.format.KOPECKS_PER_RUBLE
 
 /**
@@ -25,6 +26,8 @@ internal object SyncPaths {
     const val CATEGORY_PREFIX = "/cat/"
     /** Accounts are state like categories: published by the phone, never deleted. */
     const val ACCOUNT_PREFIX = "/acc/"
+    /** The phone's cached exchange rates, as one item: the watch never goes online itself. */
+    const val RATES = "/rates"
     const val ACK_TRANSACTIONS = "/ack/tx"
 }
 
@@ -41,6 +44,11 @@ private object Keys {
     const val TO_AMOUNT_MINOR = "toAmountMinor"
     const val CURRENCY = "currency"
     const val OPENING_BALANCE_MINOR = "openingBalanceMinor"
+    const val RATES = "rates"
+    const val SCALE = "scale"
+    const val RATE = "rate"
+    const val DATE = "date"
+    const val FETCHED_AT = "fetchedAt"
     const val TIMESTAMP = "timestamp"
     const val NOTE = "note"
     const val UPDATED_AT = "updatedAt"
@@ -157,3 +165,31 @@ internal fun DataMap.toAccount(): AccountEntity? {
         synced = true,
     )
 }
+
+internal fun List<ExchangeRateEntity>.toRatesDataMap(): DataMap = DataMap().apply {
+    putDataMapArrayList(
+        Keys.RATES,
+        ArrayList(
+            map { rate ->
+                DataMap().apply {
+                    putString(Keys.CURRENCY, rate.currency)
+                    putInt(Keys.SCALE, rate.scale)
+                    putString(Keys.RATE, rate.rate)
+                    putString(Keys.DATE, rate.date)
+                    putLong(Keys.FETCHED_AT, rate.fetchedAt)
+                }
+            },
+        ),
+    )
+}
+
+internal fun DataMap.toRates(): List<ExchangeRateEntity> =
+    getDataMapArrayList(Keys.RATES).orEmpty().mapNotNull { item ->
+        ExchangeRateEntity(
+            currency = item.getString(Keys.CURRENCY) ?: return@mapNotNull null,
+            scale = item.getInt(Keys.SCALE),
+            rate = item.getString(Keys.RATE) ?: return@mapNotNull null,
+            date = item.getString(Keys.DATE).orEmpty(),
+            fetchedAt = item.getLong(Keys.FETCHED_AT),
+        )
+    }

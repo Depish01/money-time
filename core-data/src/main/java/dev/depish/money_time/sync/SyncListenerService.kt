@@ -11,6 +11,7 @@ import dev.depish.money_time.data.AccountEntity
 import dev.depish.money_time.data.CategoryEntity
 import dev.depish.money_time.data.MoneyTimeGraph
 import dev.depish.money_time.data.TransactionEntity
+import dev.depish.money_time.rates.ExchangeRateEntity
 import kotlinx.coroutines.runBlocking
 
 private const val TAG = "MoneyTimeSync"
@@ -46,6 +47,7 @@ class SyncListenerService : WearableListenerService() {
             val transactions = mutableListOf<TransactionEntity>()
             val categories = mutableListOf<CategoryEntity>()
             val accounts = mutableListOf<AccountEntity>()
+            val rates = mutableListOf<ExchangeRateEntity>()
             for (candidate in remote) {
                 when {
                     candidate.path.startsWith(SyncPaths.TRANSACTION_PREFIX) ->
@@ -54,12 +56,14 @@ class SyncListenerService : WearableListenerService() {
                         candidate.dataMap.toCategory()?.let(categories::add)
                     candidate.path.startsWith(SyncPaths.ACCOUNT_PREFIX) ->
                         candidate.dataMap.toAccount()?.let(accounts::add)
+                    candidate.path == SyncPaths.RATES ->
+                        rates += candidate.dataMap.toRates()
                 }
             }
-            if (transactions.isEmpty() && categories.isEmpty() && accounts.isEmpty()) return@runBlocking
+            if (transactions.isEmpty() && categories.isEmpty() && accounts.isEmpty() && rates.isEmpty()) return@runBlocking
 
             syncManager.applyIncoming(
-                SyncManager.IncomingBatch(transactions, categories, accounts),
+                SyncManager.IncomingBatch(transactions, categories, accounts, rates),
                 sourceNodeId = remote.first().nodeId,
             )
         }

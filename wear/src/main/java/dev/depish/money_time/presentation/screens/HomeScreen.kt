@@ -25,7 +25,7 @@ import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
-import dev.depish.money_time.format.formatAmount
+import dev.depish.money_time.format.formatTotal
 import dev.depish.money_time.presentation.viewmodel.FinanceViewModel
 
 @Composable
@@ -54,7 +54,7 @@ fun HomeScreen(
                 Text(
                     // No currency label: "руб." does not fit next to a big number on a round screen,
                     // and the caption above already says what the number is.
-                    text = formatAmount(todayExpenses, withCurrency = false),
+                    text = formatTotal(todayExpenses, withCurrency = false),
                     style = MaterialTheme.typography.displayMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,

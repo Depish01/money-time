@@ -11,6 +11,7 @@ import dev.depish.money_time.data.AccountEntity
 import dev.depish.money_time.data.CategoryEntity
 import dev.depish.money_time.data.FinanceRepository
 import dev.depish.money_time.data.TransactionEntity
+import dev.depish.money_time.rates.ExchangeRateEntity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -70,6 +71,7 @@ class SyncManager internal constructor(
         if (isMaster) {
             pushAccounts()
             pushCategories()
+            pushRates()
         }
         pushTransactions()
     }
@@ -102,6 +104,18 @@ class SyncManager internal constructor(
         repository.markCategoriesSynced(all.map { it.id })
     }
 
+    /**
+     * All rates in one item. Republishing unchanged rates is free: the Data Layer drops a put whose
+     * content is identical.
+     */
+    private suspend fun pushRates() {
+        val rates = repository.allRates()
+        if (rates.isEmpty()) return
+        val request = PutDataMapRequest.create(SyncPaths.RATES)
+        request.dataMap.putAll(rates.sortedBy { it.currency }.toRatesDataMap())
+        dataClient.putDataItem(request.asPutDataRequest().setUrgent()).await()
+    }
+
     /** Same as [pushCategories]: the whole set as state, archived accounts included. */
     private suspend fun pushAccounts() {
         val all = repository.allAccounts()
@@ -121,12 +135,14 @@ class SyncManager internal constructor(
         val transactions = payload.transactions
         val categories = payload.categories
         val accounts = payload.accounts
+        val rates = payload.rates
 
         // Accounts first: an incoming transaction may name an account the watch has not seen yet.
         // Accounts and categories are the master's own state; it never takes them from the satellite.
         if (!isMaster) repository.applyRemoteAccounts(accounts)
         repository.applyRemoteTransactions(transactions, preferRemoteOnTie = !isMaster)
         if (!isMaster) repository.applyRemoteCategories(categories)
+        if (!isMaster) repository.applyRemoteRates(rates)
 
         if (transactions.isNotEmpty()) {
             val ids = transactions.map { it.id }
@@ -165,6 +181,7 @@ class SyncManager internal constructor(
         val transactions: List<TransactionEntity>,
         val categories: List<CategoryEntity>,
         val accounts: List<AccountEntity>,
+        val rates: List<ExchangeRateEntity> = emptyList(),
     )
 
 }

@@ -8,29 +8,42 @@ import androidx.room.Update
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
+/** For the queries: a record whose account is unknown counts in the base currency. */
+private const val BASE = DefaultAccounts.BASE_CURRENCY
+
 @Dao
 interface TransactionDao {
     @Query("SELECT * FROM transactions WHERE deleted = 0 ORDER BY timestamp DESC LIMIT :limit")
     fun observeRecent(limit: Int = 200): Flow<List<TransactionEntity>>
 
-    /** Sums are in kopecks: integer arithmetic in SQLite, so they are exact. */
+    /**
+     * One sum per currency, since amounts in different currencies cannot be added up in SQL; the
+     * caller converts them (see [dev.depish.money_time.rates.CurrencyConverter]). Sums are in minor
+     * units, integer arithmetic in SQLite, so they are exact.
+     *
+     * Half-open range [fromMillis, untilMillis), so consecutive months never double-count a row.
+     * A LEFT JOIN: a record can arrive through the sync before its account does, and must still
+     * count — in the base currency, which every record had before accounts existed.
+     */
     @Query(
-        "SELECT COALESCE(SUM(amountMinor), 0) FROM transactions " +
-            "WHERE deleted = 0 AND type = :type AND timestamp >= :fromMillis",
+        "SELECT COALESCE(a.currency, '$BASE') AS currency, SUM(t.amountMinor) AS amountMinor " +
+            "FROM transactions t LEFT JOIN accounts a ON a.id = t.accountId " +
+            "WHERE t.deleted = 0 AND t.type = :type AND t.timestamp >= :fromMillis AND t.timestamp < :untilMillis " +
+            "GROUP BY 1",
     )
-    fun observeTotalSince(type: String, fromMillis: Long): Flow<Long>
+    fun observeTotalsByCurrency(
+        type: String,
+        fromMillis: Long,
+        untilMillis: Long,
+    ): Flow<List<dev.depish.money_time.rates.CurrencyAmount>>
 
-    /** Half-open range [fromMillis, untilMillis), so consecutive months never double-count a row. */
+    /** Like [observeTotalsByCurrency], additionally split by category. */
     @Query(
-        "SELECT COALESCE(SUM(amountMinor), 0) FROM transactions " +
-            "WHERE deleted = 0 AND type = :type AND timestamp >= :fromMillis AND timestamp < :untilMillis",
-    )
-    fun observeTotalBetween(type: String, fromMillis: Long, untilMillis: Long): Flow<Long>
-
-    @Query(
-        "SELECT categoryId, SUM(amountMinor) AS total, COUNT(*) AS count FROM transactions " +
-            "WHERE deleted = 0 AND type = :type AND timestamp >= :fromMillis AND timestamp < :untilMillis " +
-            "GROUP BY categoryId ORDER BY total DESC",
+        "SELECT t.categoryId AS categoryId, COALESCE(a.currency, '$BASE') AS currency, " +
+            "SUM(t.amountMinor) AS total, COUNT(*) AS count " +
+            "FROM transactions t LEFT JOIN accounts a ON a.id = t.accountId " +
+            "WHERE t.deleted = 0 AND t.type = :type AND t.timestamp >= :fromMillis AND t.timestamp < :untilMillis " +
+            "GROUP BY 1, 2",
     )
     fun observeTotalsByCategory(
         type: String,

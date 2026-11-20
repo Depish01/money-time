@@ -31,6 +31,7 @@ import dev.depish.money_time.format.formatRelativeTime
 fun TransactionRow(
     transaction: TransactionEntity,
     category: CategoryEntity?,
+    currency: String,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -74,7 +75,7 @@ fun TransactionRow(
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "$sign${formatAmount(transaction.amountMinor)}",
+                        text = "$sign${formatAmount(transaction.amountMinor, currency)}",
                         color = amountColor,
                         fontSize = 14.sp,
                         maxLines = 1,

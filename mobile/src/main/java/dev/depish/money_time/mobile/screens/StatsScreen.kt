@@ -37,7 +37,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.depish.money_time.data.TransactionType
-import dev.depish.money_time.format.formatAmount
+import dev.depish.money_time.format.formatTotal
 import dev.depish.money_time.format.formatMonthTitle
 import dev.depish.money_time.icons.categoryIconFor
 import dev.depish.money_time.mobile.theme.moneyColors
@@ -86,11 +86,12 @@ fun StatsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    text = formatAmount(stats.total),
+                    text = formatTotal(stats.total),
                     style = MaterialTheme.typography.displaySmall,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
+                MissingRatesNote(stats.total.missingCurrencies, modifier = Modifier.padding(top = 4.dp))
             }
         }
 
@@ -173,7 +174,7 @@ private fun CategoryStatRow(row: CategoryStat, barColor: Color) {
             )
             Spacer(Modifier.size(12.dp))
             Text(
-                text = formatAmount(row.total),
+                text = formatTotal(row.total),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurface,

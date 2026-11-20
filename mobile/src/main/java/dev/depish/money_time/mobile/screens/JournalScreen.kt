@@ -28,7 +28,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.depish.money_time.data.TransactionEntity
-import dev.depish.money_time.format.formatAmount
+import dev.depish.money_time.format.ConvertedTotal
+import dev.depish.money_time.format.formatTotal
 import dev.depish.money_time.mobile.components.DeleteSwipeBackground
 import dev.depish.money_time.mobile.components.TransactionRow
 import dev.depish.money_time.mobile.theme.moneyColors
@@ -125,8 +126,8 @@ private fun MonthSummaryCard(summary: MonthSummary) {
                 SummaryCell("Доход", summary.income, MaterialTheme.moneyColors.income)
                 SummaryCell(
                     label = "Баланс",
-                    amount = summary.balance,
-                    color = if (summary.balance < 0) {
+                    total = summary.balance,
+                    color = if (summary.balance.baseMinor < 0) {
                         MaterialTheme.moneyColors.expense
                     } else {
                         MaterialTheme.colorScheme.onSurface
@@ -134,27 +135,54 @@ private fun MonthSummaryCard(summary: MonthSummary) {
                     signed = true,
                 )
             }
+            MissingRatesNote(summary.missingCurrencies, modifier = Modifier.padding(top = 8.dp))
         }
     }
 }
 
+/** Says which currencies are left out of the totals, instead of silently counting them as zero. */
 @Composable
-private fun SummaryCell(label: String, amount: Long, color: Color, signed: Boolean = false) {
+fun MissingRatesNote(missingCurrencies: Set<String>, modifier: Modifier = Modifier) {
+    if (missingCurrencies.isEmpty()) return
+    Text(
+        text = "* Без учёта ${missingCurrencies.sorted().joinToString(", ")}: нет курса. " +
+            "Обновите курсы в настройках.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun SummaryCell(label: String, total: ConvertedTotal, color: Color, signed: Boolean = false) {
     Column(horizontalAlignment = Alignment.Start) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        val prefix = if (signed && amount > 0) "+" else if (signed && amount < 0) "−" else ""
         Text(
-            text = prefix + formatAmount(if (signed) kotlin.math.abs(amount) else amount),
+            text = if (signed) signedTotal(total) else formatTotal(total) + incompleteMark(total),
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
             color = color,
         )
     }
 }
+
+/** "+1 200 руб.", "≈ −35,40 руб.": the sign goes after the "≈", next to the number. */
+private fun signedTotal(total: ConvertedTotal): String {
+    val sign = when {
+        total.baseMinor > 0 -> "+"
+        total.baseMinor < 0 -> "−"
+        else -> ""
+    }
+    val magnitude = total.copy(baseMinor = kotlin.math.abs(total.baseMinor), approximate = false)
+    return (if (total.approximate) "≈ " else "") + sign + formatTotal(magnitude) + incompleteMark(total)
+}
+
+/** Points at [MissingRatesNote] when part of a total could not be converted. */
+private fun incompleteMark(total: ConvertedTotal): String = if (total.isComplete) "" else " *"
 
 @Composable
 private fun DayHeader(day: DayGroup) {
@@ -171,16 +199,16 @@ private fun DayHeader(day: DayGroup) {
             color = MaterialTheme.colorScheme.primary,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (day.income > 0) {
+            if (day.income.baseMinor > 0 || !day.income.isComplete) {
                 Text(
-                    text = "+${formatAmount(day.income)}",
+                    text = dayTotal("+", day.income),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.moneyColors.income,
                 )
             }
-            if (day.expense > 0) {
+            if (day.expense.baseMinor > 0 || !day.expense.isComplete) {
                 Text(
-                    text = "−${formatAmount(day.expense)}",
+                    text = dayTotal("−", day.expense),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.moneyColors.expense,
                 )
@@ -188,3 +216,7 @@ private fun DayHeader(day: DayGroup) {
         }
     }
 }
+
+private fun dayTotal(sign: String, total: ConvertedTotal): String =
+    (if (total.approximate) "≈ " else "") + sign +
+        formatTotal(total.copy(approximate = false)) + incompleteMark(total)

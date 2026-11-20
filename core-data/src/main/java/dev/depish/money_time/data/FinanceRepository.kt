@@ -3,8 +3,14 @@ package dev.depish.money_time.data
 import dev.depish.money_time.backup.BackupContents
 import dev.depish.money_time.backup.BackupFormat
 import dev.depish.money_time.backup.RestorePlan
+import dev.depish.money_time.format.ConvertedTotal
+import dev.depish.money_time.rates.CurrencyConverter
+import dev.depish.money_time.rates.ExchangeRateDao
+import dev.depish.money_time.rates.ExchangeRateEntity
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 
 /** Called after every local write so the sync can push the change out. No-op by default. */
 fun interface SyncTrigger {
@@ -15,6 +21,7 @@ class FinanceRepository(
     private val transactionDao: TransactionDao,
     private val categoryDao: CategoryDao,
     private val accountDao: AccountDao,
+    private val exchangeRateDao: ExchangeRateDao,
     private val syncTrigger: SyncTrigger = SyncTrigger {},
 ) {
     val transactions: Flow<List<TransactionEntity>> = transactionDao.observeRecent()
@@ -34,12 +41,24 @@ class FinanceRepository(
     /** Each account's balance in its own currency; see [AccountDao.observeBalances]. */
     val accountBalances: Flow<List<AccountBalance>> = accountDao.observeBalances()
 
-    fun totalSince(type: String, fromMillis: Long): Flow<Long> =
-        transactionDao.observeTotalSince(type, fromMillis)
+    /** The cached official rates, and a converter built on them for totals. */
+    val exchangeRates: Flow<List<ExchangeRateEntity>> = exchangeRateDao.observeAll()
+    val converter: Flow<CurrencyConverter> = exchangeRates.map(::CurrencyConverter)
 
-    fun totalBetween(type: String, fromMillis: Long, untilMillis: Long): Flow<Long> =
-        transactionDao.observeTotalBetween(type, fromMillis, untilMillis)
+    /**
+     * The [type] total over [fromMillis, untilMillis) in the base currency. Summed per currency in
+     * SQL and converted here, so it follows both new records and new rates.
+     */
+    fun convertedTotal(
+        type: String,
+        fromMillis: Long,
+        untilMillis: Long = Long.MAX_VALUE,
+    ): Flow<ConvertedTotal> = combine(
+        transactionDao.observeTotalsByCurrency(type, fromMillis, untilMillis),
+        converter,
+    ) { amounts, converter -> converter.total(amounts) }
 
+    /** Per category and currency; the caller converts, see [CategoryTotal]. */
     fun categoryTotals(type: String, fromMillis: Long, untilMillis: Long): Flow<List<CategoryTotal>> =
         transactionDao.observeTotalsByCategory(type, fromMillis, untilMillis)
 
@@ -289,6 +308,20 @@ class FinanceRepository(
 
     suspend fun markCategoriesSynced(ids: List<String>) {
         if (ids.isNotEmpty()) categoryDao.markSynced(ids)
+    }
+
+    /** Rates fetched by the phone; pushed to the watch, which never goes online itself. */
+    suspend fun saveRates(rates: List<ExchangeRateEntity>) {
+        if (rates.isEmpty()) return
+        exchangeRateDao.upsert(rates)
+        syncTrigger.onLocalChange()
+    }
+
+    suspend fun allRates(): List<ExchangeRateEntity> = exchangeRateDao.all()
+
+    /** Satellite only: the phone's rates replace whatever the watch had for those currencies. */
+    suspend fun applyRemoteRates(remote: List<ExchangeRateEntity>) {
+        if (remote.isNotEmpty()) exchangeRateDao.upsert(remote)
     }
 
     /** Every account, archived ones included: published as state like the categories. */

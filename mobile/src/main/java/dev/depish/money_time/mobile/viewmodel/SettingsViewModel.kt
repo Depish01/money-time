@@ -11,14 +11,20 @@ import dev.depish.money_time.backup.BackupFormatException
 import dev.depish.money_time.backup.CsvExport
 import dev.depish.money_time.backup.RestorePlan
 import dev.depish.money_time.data.FinanceRepository
+import dev.depish.money_time.format.Currencies
+import dev.depish.money_time.rates.ExchangeRateEntity
+import dev.depish.money_time.rates.ExchangeRateUpdater
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -28,16 +34,42 @@ class PendingRestore(val contents: BackupContents, val plan: RestorePlan) {
 }
 
 /**
- * Export, backup and restore. Files are reached through the Storage Access Framework, so the user
- * picks where they go — Downloads, Drive, a messenger — and the app needs no storage permission.
+ * The settings screen: exchange rates, and export, backup and restore. Files are reached through
+ * the Storage Access Framework, so the user picks where they go — Downloads, Drive, a messenger —
+ * and the app needs no storage permission.
  *
  * Kept apart from [MobileFinanceViewModel]: none of this is about the journal, and the
  * [ContentResolver] is passed per call rather than held, so no Context outlives a screen.
  */
-class BackupViewModel(private val repository: FinanceRepository) : ViewModel() {
+class SettingsViewModel(
+    private val repository: FinanceRepository,
+    private val rateUpdater: ExchangeRateUpdater,
+) : ViewModel() {
 
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
+
+    /** The cached official rates, most important currencies first. */
+    val rates: StateFlow<List<ExchangeRateEntity>> = repository.exchangeRates
+        .map { rates -> rates.sortedBy { rate -> Currencies.supported.indexOfFirst { it.code == rate.currency } } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val _refreshingRates = MutableStateFlow(false)
+    val refreshingRates: StateFlow<Boolean> = _refreshingRates.asStateFlow()
+
+    fun refreshRates() {
+        if (_refreshingRates.value) return
+        _refreshingRates.value = true
+        viewModelScope.launch {
+            val message = when (val result = rateUpdater.refresh()) {
+                is ExchangeRateUpdater.Result.Updated -> "Курсы обновлены"
+                is ExchangeRateUpdater.Result.Failed -> "Не удалось обновить курсы. Проверьте интернет"
+                ExchangeRateUpdater.Result.StillFresh -> null
+            }
+            _refreshingRates.value = false
+            message?.let { _messages.send(it) }
+        }
+    }
 
     private val _pendingRestore = MutableStateFlow<PendingRestore?>(null)
     val pendingRestore: StateFlow<PendingRestore?> = _pendingRestore.asStateFlow()
@@ -121,7 +153,10 @@ private fun ContentResolver.readText(uri: Uri): String {
     return stream.use { it.readBytes().toString(Charsets.UTF_8) }
 }
 
-class BackupViewModelFactory(private val repository: FinanceRepository) : ViewModelProvider.Factory {
+class SettingsViewModelFactory(
+    private val repository: FinanceRepository,
+    private val rateUpdater: ExchangeRateUpdater,
+) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
-    override fun <T : ViewModel> create(modelClass: Class<T>): T = BackupViewModel(repository) as T
+    override fun <T : ViewModel> create(modelClass: Class<T>): T = SettingsViewModel(repository, rateUpdater) as T
 }

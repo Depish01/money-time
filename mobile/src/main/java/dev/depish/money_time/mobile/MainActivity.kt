@@ -34,13 +34,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import dev.depish.money_time.data.MoneyTimeGraph
 import dev.depish.money_time.data.TransactionEntity
 import dev.depish.money_time.mobile.screens.CategoriesScreen
 import dev.depish.money_time.mobile.screens.CategoryEditorScreen
 import dev.depish.money_time.mobile.screens.JournalScreen
 import dev.depish.money_time.mobile.screens.SettingsScreen
-import dev.depish.money_time.mobile.viewmodel.BackupViewModel
-import dev.depish.money_time.mobile.viewmodel.BackupViewModelFactory
+import dev.depish.money_time.mobile.viewmodel.SettingsViewModel
+import dev.depish.money_time.mobile.viewmodel.SettingsViewModelFactory
 import dev.depish.money_time.mobile.screens.StatsScreen
 import dev.depish.money_time.mobile.screens.TransactionEditorScreen
 import dev.depish.money_time.mobile.theme.MoneyTimeTheme
@@ -69,8 +70,11 @@ class MainActivity : ComponentActivity() {
         MobileFinanceViewModelFactory((application as MoneyTimeMobileApplication).repository)
     }
 
-    private val backupViewModel: BackupViewModel by viewModels {
-        BackupViewModelFactory((application as MoneyTimeMobileApplication).repository)
+    private val settingsViewModel: SettingsViewModel by viewModels {
+        SettingsViewModelFactory(
+            (application as MoneyTimeMobileApplication).repository,
+            MoneyTimeGraph.rateUpdater(application),
+        )
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -78,7 +82,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             MoneyTimeTheme {
-                MoneyTimeApp(viewModel, backupViewModel)
+                MoneyTimeApp(viewModel, settingsViewModel)
             }
         }
     }
@@ -86,7 +90,7 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MoneyTimeApp(viewModel: MobileFinanceViewModel, backupViewModel: BackupViewModel) {
+private fun MoneyTimeApp(viewModel: MobileFinanceViewModel, settingsViewModel: SettingsViewModel) {
     // A few tabs and one detail screen: a state pair says everything a back stack would, and the
     // tabs keep their own scroll position because they are never popped.
     var tab by rememberSaveable { mutableStateOf(Tab.Journal) }
@@ -104,7 +108,7 @@ private fun MoneyTimeApp(viewModel: MobileFinanceViewModel, backupViewModel: Bac
 
     if (settingsOpen && editor == null) {
         SettingsScreen(
-            viewModel = backupViewModel,
+            viewModel = settingsViewModel,
             onClose = { settingsOpen = false },
             modifier = Modifier.fillMaxSize(),
         )
