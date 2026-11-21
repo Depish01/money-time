@@ -10,6 +10,7 @@ import com.google.android.gms.wearable.Wearable
 import dev.depish.money_time.data.AccountEntity
 import dev.depish.money_time.data.CategoryEntity
 import dev.depish.money_time.data.FinanceRepository
+import dev.depish.money_time.data.MoneyTimeGraph
 import dev.depish.money_time.data.TransactionEntity
 import dev.depish.money_time.rates.ExchangeRateEntity
 import kotlinx.coroutines.CoroutineScope
@@ -72,6 +73,7 @@ class SyncManager internal constructor(
             pushAccounts()
             pushCategories()
             pushRates()
+            pushWatchSettings()
         }
         pushTransactions()
     }
@@ -116,6 +118,13 @@ class SyncManager internal constructor(
         dataClient.putDataItem(request.asPutDataRequest().setUrgent()).await()
     }
 
+    /** The phone's settings for the watch, as state in one item; unchanged puts are free. */
+    private suspend fun pushWatchSettings() {
+        val request = PutDataMapRequest.create(SyncPaths.WATCH_SETTINGS)
+        request.dataMap.putAll(watchSettingsDataMap(MoneyTimeGraph.preferences(appContext).currentWatchAccountId()))
+        dataClient.putDataItem(request.asPutDataRequest().setUrgent()).await()
+    }
+
     /** Same as [pushCategories]: the whole set as state, archived accounts included. */
     private suspend fun pushAccounts() {
         val all = repository.allAccounts()
@@ -143,6 +152,9 @@ class SyncManager internal constructor(
         repository.applyRemoteTransactions(transactions, preferRemoteOnTie = !isMaster)
         if (!isMaster) repository.applyRemoteCategories(categories)
         if (!isMaster) repository.applyRemoteRates(rates)
+        if (!isMaster && payload.watchSettings != null) {
+            MoneyTimeGraph.preferences(appContext).setWatchAccountId(payload.watchSettings.toWatchAccountId())
+        }
 
         if (transactions.isNotEmpty()) {
             val ids = transactions.map { it.id }
@@ -182,6 +194,8 @@ class SyncManager internal constructor(
         val categories: List<CategoryEntity>,
         val accounts: List<AccountEntity>,
         val rates: List<ExchangeRateEntity> = emptyList(),
+        /** Null when the batch carries no settings item; see [SyncPaths.WATCH_SETTINGS]. */
+        val watchSettings: com.google.android.gms.wearable.DataMap? = null,
     )
 
 }

@@ -10,7 +10,10 @@ import dev.depish.money_time.backup.BackupFormat
 import dev.depish.money_time.backup.BackupFormatException
 import dev.depish.money_time.backup.CsvExport
 import dev.depish.money_time.backup.RestorePlan
+import dev.depish.money_time.data.AccountEntity
+import dev.depish.money_time.data.DevicePreferences
 import dev.depish.money_time.data.FinanceRepository
+import dev.depish.money_time.data.watchAccount
 import dev.depish.money_time.format.Currencies
 import dev.depish.money_time.rates.ExchangeRateEntity
 import dev.depish.money_time.rates.ExchangeRateUpdater
@@ -44,7 +47,21 @@ class PendingRestore(val contents: BackupContents, val plan: RestorePlan) {
 class SettingsViewModel(
     private val repository: FinanceRepository,
     private val rateUpdater: ExchangeRateUpdater,
+    private val preferences: DevicePreferences,
+    private val requestSync: () -> Unit,
 ) : ViewModel() {
+
+    /** Accounts the watch can book on, and the one it books on now. */
+    val accounts: StateFlow<List<AccountEntity>> =
+        repository.accounts.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val watchAccount: StateFlow<AccountEntity?> =
+        repository.watchAccount(preferences).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** Stored on the phone and pushed to the watch, which keeps its own copy for when it is offline. */
+    fun setWatchAccount(accountId: String) {
+        if (preferences.setWatchAccountId(accountId)) requestSync()
+    }
 
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
@@ -156,7 +173,10 @@ private fun ContentResolver.readText(uri: Uri): String {
 class SettingsViewModelFactory(
     private val repository: FinanceRepository,
     private val rateUpdater: ExchangeRateUpdater,
+    private val preferences: DevicePreferences,
+    private val requestSync: () -> Unit,
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
-    override fun <T : ViewModel> create(modelClass: Class<T>): T = SettingsViewModel(repository, rateUpdater) as T
+    override fun <T : ViewModel> create(modelClass: Class<T>): T =
+        SettingsViewModel(repository, rateUpdater, preferences, requestSync) as T
 }

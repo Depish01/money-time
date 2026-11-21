@@ -29,7 +29,10 @@ private sealed interface Route {
 class MainActivity : ComponentActivity() {
 
     private val viewModel: FinanceViewModel by viewModels {
-        FinanceViewModelFactory((application as MoneyTimeApplication).repository)
+        FinanceViewModelFactory(
+            (application as MoneyTimeApplication).repository,
+            dev.depish.money_time.data.MoneyTimeGraph.preferences(application),
+        )
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

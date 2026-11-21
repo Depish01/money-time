@@ -3,10 +3,14 @@ package dev.depish.money_time.presentation.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import dev.depish.money_time.data.AccountEntity
 import dev.depish.money_time.data.CategoryEntity
+import dev.depish.money_time.data.DefaultAccounts
+import dev.depish.money_time.data.DevicePreferences
 import dev.depish.money_time.data.FinanceRepository
 import dev.depish.money_time.data.TransactionEntity
 import dev.depish.money_time.data.TransactionType
+import dev.depish.money_time.data.watchAccount
 import dev.depish.money_time.format.ConvertedTotal
 import dev.depish.money_time.format.Currencies
 import dev.depish.money_time.format.parseAmountMinor
@@ -22,6 +26,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -35,7 +40,41 @@ data class CategoryPickerUi(
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() {
+class FinanceViewModel(
+    private val repository: FinanceRepository,
+    preferences: DevicePreferences,
+) : ViewModel() {
+
+    /**
+     * The account this entry is booked on: the one the phone set for the watch, unless the user
+     * tapped through to another for this one expense. The override is dropped with each new entry,
+     * so a one-off payment from another card does not stick.
+     */
+    private val entryAccountOverride = MutableStateFlow<String?>(null)
+
+    private val activeAccounts: StateFlow<List<AccountEntity>> = repository.accounts
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val entryAccount: StateFlow<AccountEntity?> = combine(
+        repository.watchAccount(preferences),
+        repository.accounts,
+        entryAccountOverride,
+    ) { watchAccount, accounts, overrideId ->
+        accounts.firstOrNull { it.id == overrideId } ?: watchAccount
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** Whether there is anything to switch to; the label is only tappable then. */
+    val canSwitchAccount: StateFlow<Boolean> = repository.accounts
+        .map { it.size > 1 }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    /** Steps to the next active account, in the phone's order, wrapping around. */
+    fun nextAccount() {
+        val accounts = activeAccounts.value
+        if (accounts.size < 2) return
+        val index = accounts.indexOfFirst { it.id == entryAccount.value?.id }
+        entryAccountOverride.value = accounts[(index + 1).mod(accounts.size)].id
+    }
 
     private val _amountInput = MutableStateFlow("0")
     val amountInput: StateFlow<String> = _amountInput.asStateFlow()
@@ -108,6 +147,7 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
 
     fun chooseCategory(categoryId: String) {
         chosenCategoryId.value = categoryId
+        entryAccountOverride.value = null
         resetAmount()
     }
 
@@ -122,7 +162,9 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
         val amount = currentAmount()
         if (amount <= 0L) return
         viewModelScope.launch {
-            repository.addTransaction(amount, EXPENSE, categoryId)
+            val accountId = entryAccount.value?.id ?: DefaultAccounts.DEFAULT_ACCOUNT_ID
+            repository.addTransaction(amount, EXPENSE, categoryId, accountId = accountId)
+            entryAccountOverride.value = null
             resetAmount()
             onSaved()
         }
@@ -144,7 +186,10 @@ private fun startOfTodayUpdates(): Flow<Long> = flow {
     }
 }
 
-class FinanceViewModelFactory(private val repository: FinanceRepository) : ViewModelProvider.Factory {
+class FinanceViewModelFactory(
+    private val repository: FinanceRepository,
+    private val preferences: DevicePreferences,
+) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
-    override fun <T : ViewModel> create(modelClass: Class<T>): T = FinanceViewModel(repository) as T
+    override fun <T : ViewModel> create(modelClass: Class<T>): T = FinanceViewModel(repository, preferences) as T
 }

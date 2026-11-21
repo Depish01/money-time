@@ -48,6 +48,7 @@ class SyncListenerService : WearableListenerService() {
             val categories = mutableListOf<CategoryEntity>()
             val accounts = mutableListOf<AccountEntity>()
             val rates = mutableListOf<ExchangeRateEntity>()
+            var watchSettings: DataMap? = null
             for (candidate in remote) {
                 when {
                     candidate.path.startsWith(SyncPaths.TRANSACTION_PREFIX) ->
@@ -58,12 +59,16 @@ class SyncListenerService : WearableListenerService() {
                         candidate.dataMap.toAccount()?.let(accounts::add)
                     candidate.path == SyncPaths.RATES ->
                         rates += candidate.dataMap.toRates()
+                    candidate.path == SyncPaths.WATCH_SETTINGS ->
+                        watchSettings = candidate.dataMap
                 }
             }
-            if (transactions.isEmpty() && categories.isEmpty() && accounts.isEmpty() && rates.isEmpty()) return@runBlocking
+            if (transactions.isEmpty() && categories.isEmpty() && accounts.isEmpty() && rates.isEmpty() && watchSettings == null) {
+                return@runBlocking
+            }
 
             syncManager.applyIncoming(
-                SyncManager.IncomingBatch(transactions, categories, accounts, rates),
+                SyncManager.IncomingBatch(transactions, categories, accounts, rates, watchSettings),
                 sourceNodeId = remote.first().nodeId,
             )
         }

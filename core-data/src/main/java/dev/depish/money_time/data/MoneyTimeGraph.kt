@@ -34,6 +34,14 @@ object MoneyTimeGraph {
         }
 
     @Volatile
+    private var preferences: DevicePreferences? = null
+
+    fun preferences(context: Context): DevicePreferences =
+        preferences ?: synchronized(this) {
+            preferences ?: DevicePreferences(context).also { preferences = it }
+        }
+
+    @Volatile
     private var rateUpdater: ExchangeRateUpdater? = null
 
     /** Phone only; the watch receives rates through the sync. */

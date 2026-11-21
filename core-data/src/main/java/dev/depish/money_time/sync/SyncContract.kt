@@ -28,6 +28,8 @@ internal object SyncPaths {
     const val ACCOUNT_PREFIX = "/acc/"
     /** The phone's cached exchange rates, as one item: the watch never goes online itself. */
     const val RATES = "/rates"
+    /** Settings the phone makes for the watch, such as the account its expenses go to. */
+    const val WATCH_SETTINGS = "/watch"
     const val ACK_TRANSACTIONS = "/ack/tx"
 }
 
@@ -49,6 +51,7 @@ private object Keys {
     const val RATE = "rate"
     const val DATE = "date"
     const val FETCHED_AT = "fetchedAt"
+    const val WATCH_ACCOUNT_ID = "watchAccountId"
     const val TIMESTAMP = "timestamp"
     const val NOTE = "note"
     const val UPDATED_AT = "updatedAt"
@@ -193,3 +196,10 @@ internal fun DataMap.toRates(): List<ExchangeRateEntity> =
             fetchedAt = item.getLong(Keys.FETCHED_AT),
         )
     }
+
+internal fun watchSettingsDataMap(watchAccountId: String?): DataMap = DataMap().apply {
+    watchAccountId?.let { putString(Keys.WATCH_ACCOUNT_ID, it) }
+}
+
+/** Null when the phone has not chosen an account for the watch. */
+internal fun DataMap.toWatchAccountId(): String? = getString(Keys.WATCH_ACCOUNT_ID)

@@ -1,5 +1,6 @@
 package dev.depish.money_time.presentation.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -34,6 +35,7 @@ import androidx.wear.compose.material3.SuccessConfirmationDialog
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.confirmationDialogCurvedText
 import dev.depish.money_time.presentation.components.NumericKeypad
+import dev.depish.money_time.format.Currencies
 import dev.depish.money_time.format.parseAmountMinor
 import dev.depish.money_time.icons.categoryIconFor
 import dev.depish.money_time.presentation.viewmodel.FinanceViewModel
@@ -46,6 +48,8 @@ fun AmountEntryScreen(
 ) {
     val categories by viewModel.expenseCategories.collectAsStateWithLifecycle()
     val amountInput by viewModel.amountInput.collectAsStateWithLifecycle()
+    val entryAccount by viewModel.entryAccount.collectAsStateWithLifecycle()
+    val canSwitchAccount by viewModel.canSwitchAccount.collectAsStateWithLifecycle()
     val category = categories.firstOrNull { it.id == categoryId }
     var saving by remember { mutableStateOf(false) }
     var showConfirmation by remember { mutableStateOf(false) }
@@ -83,8 +87,22 @@ fun AmountEntryScreen(
                     maxLines = 1,
                 )
             }
+            // Which account pays. Tapping steps to the next one, for this expense only: switching
+            // must not cost an extra step on the usual path, where the watch account is right.
+            entryAccount?.let { account ->
+                Text(
+                    text = account.name + if (canSwitchAccount) " ⇄" else "",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .padding(top = 2.dp)
+                        .clickable(enabled = canSwitchAccount, onClick = viewModel::nextAccount)
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                )
+            }
             Text(
-                text = amountInput,
+                text = amountInput + " " + Currencies.label(entryAccount?.currency ?: Currencies.BASE),
                 fontSize = 28.sp,
                 color = MaterialTheme.colorScheme.error,
                 maxLines = 1,

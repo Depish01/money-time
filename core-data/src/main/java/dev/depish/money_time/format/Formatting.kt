@@ -1,6 +1,5 @@
 package dev.depish.money_time.format
 
-import android.text.format.DateUtils
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
@@ -14,13 +13,35 @@ import java.util.Locale
  */
 private val UI_LOCALE: Locale = Locale.forLanguageTag("ru")
 
-fun formatRelativeTime(timestampMillis: Long): String =
-    DateUtils.getRelativeTimeSpanString(
-        timestampMillis,
-        System.currentTimeMillis(),
-        DateUtils.MINUTE_IN_MILLIS,
-        DateUtils.FORMAT_ABBREV_RELATIVE,
-    ).toString()
+/**
+ * Short "when" for the watch journal: "только что", "5 мин назад", "14:30", "вчера, 14:30",
+ * "17 сент.", "17.09.2025". Written out rather than taken from DateUtils, which follows the device
+ * locale and printed "September 17" on an English-language watch next to Russian labels.
+ */
+fun formatRelativeTime(
+    timestampMillis: Long,
+    nowMillis: Long = System.currentTimeMillis(),
+    zone: ZoneId = ZoneId.systemDefault(),
+): String {
+    val elapsedMinutes = (nowMillis - timestampMillis) / 60_000
+    val moment = Instant.ofEpochMilli(timestampMillis).atZone(zone)
+    val today = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
+    val date = moment.toLocalDate()
+    return when {
+        // A record from a few seconds in the future (clocks of phone and watch differ) is "now" too.
+        elapsedMinutes < 1 -> "только что"
+        elapsedMinutes < 60 && date == today -> "$elapsedMinutes мин назад"
+        date == today -> time.format(moment)
+        date == today.minusDays(1) -> "вчера, ${time.format(moment)}"
+        date.year == today.year -> "${date.dayOfMonth} ${SHORT_MONTHS[date.monthValue - 1]}"
+        else -> numericDate.format(date)
+    }
+}
+
+/** Genitive and short, as after a day number; fixed here so the JVM and Android agree. */
+private val SHORT_MONTHS = listOf(
+    "янв.", "февр.", "марта", "апр.", "мая", "июня", "июля", "авг.", "сент.", "окт.", "нояб.", "дек.",
+)
 
 /** Header above a day's transactions: "Сегодня", "Вчера", "12 сентября", "12 сентября 2025". */
 fun formatDayLabel(timestampMillis: Long): String {
@@ -51,3 +72,4 @@ private val dayMonthYear = DateTimeFormatter.ofPattern("d MMMM yyyy", UI_LOCALE)
 private val monthYear = DateTimeFormatter.ofPattern("LLLL yyyy", UI_LOCALE)
 private val dateTime = DateTimeFormatter.ofPattern("d MMMM yyyy, HH:mm", UI_LOCALE)
 private val time = DateTimeFormatter.ofPattern("HH:mm", UI_LOCALE)
+private val numericDate = DateTimeFormatter.ofPattern("dd.MM.yyyy", UI_LOCALE)

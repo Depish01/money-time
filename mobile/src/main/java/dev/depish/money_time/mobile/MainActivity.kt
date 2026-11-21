@@ -121,7 +121,12 @@ class MainActivity : ComponentActivity() {
     private val accountsViewModel: AccountsViewModel by viewModels { AccountsViewModelFactory(repository) }
 
     private val settingsViewModel: SettingsViewModel by viewModels {
-        SettingsViewModelFactory(repository, MoneyTimeGraph.rateUpdater(application))
+        SettingsViewModelFactory(
+            repository = repository,
+            rateUpdater = MoneyTimeGraph.rateUpdater(application),
+            preferences = MoneyTimeGraph.preferences(application),
+            requestSync = { MoneyTimeGraph.syncManager(application).requestPush() },
+        )
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

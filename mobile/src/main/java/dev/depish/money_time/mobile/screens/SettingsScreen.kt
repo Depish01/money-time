@@ -4,6 +4,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -17,12 +18,14 @@ import androidx.compose.material.icons.filled.CurrencyExchange
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.TableChart
+import androidx.compose.material.icons.filled.Watch
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -33,7 +36,10 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -42,6 +48,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.depish.money_time.format.Currencies
 import dev.depish.money_time.format.formatDateTime
 import dev.depish.money_time.rates.ExchangeRateEntity
+import dev.depish.money_time.mobile.components.accountTitle
 import dev.depish.money_time.mobile.viewmodel.SettingsViewModel
 import dev.depish.money_time.mobile.viewmodel.PendingRestore
 import java.time.LocalDate
@@ -59,6 +66,9 @@ fun SettingsScreen(
     val pendingRestore by viewModel.pendingRestore.collectAsStateWithLifecycle()
     val rates by viewModel.rates.collectAsStateWithLifecycle()
     val refreshingRates by viewModel.refreshingRates.collectAsStateWithLifecycle()
+    val accounts by viewModel.accounts.collectAsStateWithLifecycle()
+    val watchAccount by viewModel.watchAccount.collectAsStateWithLifecycle()
+    var choosingWatchAccount by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(viewModel) {
@@ -108,6 +118,15 @@ fun SettingsScreen(
                 description = "Добавить, переименовать, поменять порядок на кольце часов",
                 enabled = true,
                 onClick = onOpenCategories,
+            )
+
+            SectionHeader("Часы")
+            SettingsItem(
+                icon = Icons.Filled.Watch,
+                title = "Счёт для трат с часов",
+                description = watchAccount?.let(::accountTitle) ?: "Нет активных счетов",
+                enabled = accounts.size > 1,
+                onClick = { choosingWatchAccount = true },
             )
 
             SectionHeader("Курсы валют")
@@ -160,6 +179,41 @@ fun SettingsScreen(
                 modifier = Modifier.padding(16.dp),
             )
         }
+    }
+
+    if (choosingWatchAccount) {
+        AlertDialog(
+            onDismissRequest = { choosingWatchAccount = false },
+            title = { Text("Счёт для трат с часов") },
+            text = {
+                Column {
+                    Text(
+                        "На него записываются расходы, введённые на часах. Для отдельной траты " +
+                            "счёт можно сменить прямо на часах, нажав на его название.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
+                    accounts.forEach { account ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    viewModel.setWatchAccount(account.id)
+                                    choosingWatchAccount = false
+                                }
+                                .padding(vertical = 4.dp),
+                        ) {
+                            RadioButton(selected = account.id == watchAccount?.id, onClick = null)
+                            Text(accountTitle(account), modifier = Modifier.padding(start = 12.dp))
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { choosingWatchAccount = false }) { Text("Закрыть") }
+            },
+        )
     }
 
     pendingRestore?.let { pending ->
