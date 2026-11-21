@@ -12,6 +12,7 @@ import dev.depish.money_time.format.ConvertedTotal
 import dev.depish.money_time.format.Currencies
 import dev.depish.money_time.format.formatDayLabel
 import dev.depish.money_time.rates.CurrencyAmount
+import dev.depish.money_time.rates.CurrencyConverter
 import java.time.Instant
 import java.time.YearMonth
 import java.time.ZoneId
@@ -37,6 +38,8 @@ data class TransactionUi(
     val account: AccountEntity?,
     /** Transfers only. */
     val toAccount: AccountEntity? = null,
+    /** Off while there is a single account: then naming it on every row is just noise. */
+    val showAccount: Boolean = false,
 ) {
     val isExpense: Boolean get() = transaction.type == EXPENSE
     val isIncome: Boolean get() = transaction.type == INCOME
@@ -87,6 +90,27 @@ class MobileFinanceViewModel(private val repository: FinanceRepository) : ViewMo
     val incomeCategories: StateFlow<List<CategoryEntity>> =
         repository.categoriesByType(INCOME).stateInWhileSubscribed(emptyList())
 
+    /** Accounts a new record can be booked on, in the user's order. */
+    val accounts: StateFlow<List<AccountEntity>> = repository.accounts.stateInWhileSubscribed(emptyList())
+
+    /** Archived included, so a record on an archived account still shows it in the editor. */
+    val allAccounts: StateFlow<List<AccountEntity>> =
+        repository.accountsIncludingArchived.stateInWhileSubscribed(emptyList())
+
+    /**
+     * Where a new record goes unless the user picks otherwise: the account of the latest expense or
+     * income — people tend to pay from the same card for a while — or else the first account.
+     */
+    val defaultAccountId: StateFlow<String?> = combine(repository.transactions, repository.accounts) { records, accounts ->
+        val activeIds = accounts.map { it.id }.toSet()
+        records.firstOrNull { it.type != TransactionType.TRANSFER.storageValue && it.accountId in activeIds }?.accountId
+            ?: accounts.firstOrNull()?.id
+    }.stateInWhileSubscribed(null)
+
+    /** For suggesting what a transfer between currencies delivers; the user can always overwrite it. */
+    val converter: StateFlow<CurrencyConverter> =
+        repository.converter.stateInWhileSubscribed(CurrencyConverter.EMPTY)
+
     /** Archived included: resolves old transactions' categories and feeds the archive section. */
     val allCategories: StateFlow<List<CategoryEntity>> =
         repository.categoriesIncludingArchived.stateInWhileSubscribed(emptyList())
@@ -99,6 +123,7 @@ class MobileFinanceViewModel(private val repository: FinanceRepository) : ViewMo
         repository.converter,
     ) { transactions, categories, accounts, converter ->
         val categoriesById = categories.associateBy { it.id }
+        val showAccount = accounts.count { !it.deleted } > 1
         val accountsById = accounts.associateBy { it.id }
         transactions
             .map {
@@ -107,6 +132,7 @@ class MobileFinanceViewModel(private val repository: FinanceRepository) : ViewMo
                     category = it.categoryId?.let(categoriesById::get),
                     account = accountsById[it.accountId],
                     toAccount = it.toAccountId?.let(accountsById::get),
+                    showAccount = showAccount,
                 )
             }
             .groupBy { startOfDay(it.transaction.timestamp) }
@@ -197,6 +223,7 @@ class MobileFinanceViewModel(private val repository: FinanceRepository) : ViewMo
         amountMinor: Long,
         type: String,
         categoryId: String,
+        accountId: String,
         timestamp: Long,
         note: String?,
         onSaved: () -> Unit,
@@ -204,13 +231,53 @@ class MobileFinanceViewModel(private val repository: FinanceRepository) : ViewMo
         if (amountMinor <= 0L) return
         viewModelScope.launch {
             if (existing == null) {
-                repository.addTransaction(amountMinor, type, categoryId, timestamp, note)
+                repository.addTransaction(amountMinor, type, categoryId, timestamp, note, accountId)
             } else {
                 repository.updateTransaction(
                     existing.copy(
                         amountMinor = amountMinor,
                         type = type,
                         categoryId = categoryId,
+                        accountId = accountId,
+                        // The record may have been a transfer before this edit.
+                        toAccountId = null,
+                        toAmountMinor = null,
+                        timestamp = timestamp,
+                        note = note,
+                    ),
+                )
+            }
+            onSaved()
+        }
+    }
+
+    /**
+     * [existing] null records a new transfer. [toAmountMinor] is what arrived, in [toAccountId]'s
+     * currency; for two accounts in one currency the caller passes [amountMinor] again.
+     */
+    fun saveTransfer(
+        existing: TransactionEntity?,
+        fromAccountId: String,
+        amountMinor: Long,
+        toAccountId: String,
+        toAmountMinor: Long,
+        timestamp: Long,
+        note: String?,
+        onSaved: () -> Unit,
+    ) {
+        if (amountMinor <= 0L || toAmountMinor <= 0L || fromAccountId == toAccountId) return
+        viewModelScope.launch {
+            if (existing == null) {
+                repository.addTransfer(fromAccountId, amountMinor, toAccountId, toAmountMinor, timestamp, note)
+            } else {
+                repository.updateTransaction(
+                    existing.copy(
+                        amountMinor = amountMinor,
+                        type = TransactionType.TRANSFER.storageValue,
+                        categoryId = null,
+                        accountId = fromAccountId,
+                        toAccountId = toAccountId,
+                        toAmountMinor = toAmountMinor,
                         timestamp = timestamp,
                         note = note,
                     ),

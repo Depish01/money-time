@@ -9,19 +9,19 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
@@ -31,50 +31,97 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import dev.depish.money_time.data.MoneyTimeGraph
 import dev.depish.money_time.data.TransactionEntity
-import dev.depish.money_time.mobile.screens.CategoriesScreen
+import dev.depish.money_time.data.TransactionType
+import dev.depish.money_time.mobile.screens.AccountEditorScreen
+import dev.depish.money_time.mobile.screens.AccountsScreen
+import dev.depish.money_time.mobile.screens.CategoriesSettingsScreen
 import dev.depish.money_time.mobile.screens.CategoryEditorScreen
 import dev.depish.money_time.mobile.screens.JournalScreen
 import dev.depish.money_time.mobile.screens.SettingsScreen
-import dev.depish.money_time.mobile.viewmodel.SettingsViewModel
-import dev.depish.money_time.mobile.viewmodel.SettingsViewModelFactory
 import dev.depish.money_time.mobile.screens.StatsScreen
 import dev.depish.money_time.mobile.screens.TransactionEditorScreen
 import dev.depish.money_time.mobile.theme.MoneyTimeTheme
+import dev.depish.money_time.mobile.viewmodel.AccountsViewModel
+import dev.depish.money_time.mobile.viewmodel.AccountsViewModelFactory
 import dev.depish.money_time.mobile.viewmodel.MobileFinanceViewModel
 import dev.depish.money_time.mobile.viewmodel.MobileFinanceViewModelFactory
+import dev.depish.money_time.mobile.viewmodel.SettingsViewModel
+import dev.depish.money_time.mobile.viewmodel.SettingsViewModelFactory
 import kotlinx.coroutines.launch
 
 private enum class Tab(val label: String) {
     Journal("Журнал"),
+    Accounts("Счета"),
     Stats("Статистика"),
-    Categories("Категории"),
 }
 
-/** The one detail screen open above the tabs, if any. */
-private sealed interface Editor {
-    /** Null [transactionId] opens the editor on a new record. */
-    data class Transaction(val transactionId: String?) : Editor
+/** A screen opened above the tabs. They stack: Settings → Categories → one category. */
+private sealed interface Page {
+    /** Null [id] opens the editor on a new record of [type]. */
+    data class Transaction(val id: String?, val type: String) : Page
 
-    /** Null [categoryId] creates a new category of [type]. */
-    data class Category(val categoryId: String?, val type: String) : Editor
+    data class Account(val id: String?) : Page
+
+    /** Null [id] creates a new category of [type]. */
+    data class Category(val id: String?, val type: String) : Page
+
+    data object Categories : Page
+
+    data object Settings : Page
 }
+
+/**
+ * The stack survives the activity being recreated. That matters beyond rotation: the settings
+ * launch the system file picker, and a picked file is delivered to a launcher on that page — if the
+ * page were gone after recreation, the result would be dropped.
+ */
+private val PageStackSaver: Saver<List<Page>, Any> = Saver(
+    save = { pages ->
+        ArrayList(
+            pages.map { page ->
+                when (page) {
+                    is Page.Transaction -> "tx|${page.id.orEmpty()}|${page.type}"
+                    is Page.Account -> "acc|${page.id.orEmpty()}"
+                    is Page.Category -> "cat|${page.id.orEmpty()}|${page.type}"
+                    Page.Categories -> "cats"
+                    Page.Settings -> "settings"
+                }
+            },
+        )
+    },
+    restore = { saved ->
+        @Suppress("UNCHECKED_CAST")
+        (saved as List<String>).mapNotNull { entry ->
+            val parts = entry.split('|')
+            val id = parts.getOrNull(1)?.ifEmpty { null }
+            when (parts[0]) {
+                "tx" -> Page.Transaction(id, parts.getOrElse(2) { TransactionType.EXPENSE.storageValue })
+                "acc" -> Page.Account(id)
+                "cat" -> Page.Category(id, parts.getOrElse(2) { TransactionType.EXPENSE.storageValue })
+                "cats" -> Page.Categories
+                "settings" -> Page.Settings
+                else -> null
+            }
+        }
+    },
+)
 
 class MainActivity : ComponentActivity() {
 
-    private val viewModel: MobileFinanceViewModel by viewModels {
-        MobileFinanceViewModelFactory((application as MoneyTimeMobileApplication).repository)
-    }
+    private val repository get() = (application as MoneyTimeMobileApplication).repository
+
+    private val viewModel: MobileFinanceViewModel by viewModels { MobileFinanceViewModelFactory(repository) }
+
+    private val accountsViewModel: AccountsViewModel by viewModels { AccountsViewModelFactory(repository) }
 
     private val settingsViewModel: SettingsViewModel by viewModels {
-        SettingsViewModelFactory(
-            (application as MoneyTimeMobileApplication).repository,
-            MoneyTimeGraph.rateUpdater(application),
-        )
+        SettingsViewModelFactory(repository, MoneyTimeGraph.rateUpdater(application))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -82,7 +129,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             MoneyTimeTheme {
-                MoneyTimeApp(viewModel, settingsViewModel)
+                MoneyTimeApp(viewModel, accountsViewModel, settingsViewModel)
             }
         }
     }
@@ -90,47 +137,73 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MoneyTimeApp(viewModel: MobileFinanceViewModel, settingsViewModel: SettingsViewModel) {
-    // A few tabs and one detail screen: a state pair says everything a back stack would, and the
-    // tabs keep their own scroll position because they are never popped.
+private fun MoneyTimeApp(
+    viewModel: MobileFinanceViewModel,
+    accountsViewModel: AccountsViewModel,
+    settingsViewModel: SettingsViewModel,
+) {
+    // Tabs plus a stack of pages above them. The tabs keep their scroll position because they are
+    // never popped; a page covers them until it is closed.
     var tab by rememberSaveable { mutableStateOf(Tab.Journal) }
-    var editor by remember { mutableStateOf<Editor?>(null) }
-    // Saveable, unlike the editors: settings launch the system file picker, and if the activity is
-    // recreated meanwhile, the picked file is delivered to a launcher on this screen — it must
-    // still be showing, or the result is dropped.
-    var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    var pages by rememberSaveable(stateSaver = PageStackSaver) { mutableStateOf(emptyList<Page>()) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    BackHandler(enabled = editor != null || settingsOpen) {
-        if (editor != null) editor = null else settingsOpen = false
+    fun open(page: Page) {
+        pages = pages + page
     }
 
-    if (settingsOpen && editor == null) {
-        SettingsScreen(
-            viewModel = settingsViewModel,
-            onClose = { settingsOpen = false },
-            modifier = Modifier.fillMaxSize(),
-        )
-        return
+    fun close() {
+        pages = pages.dropLast(1)
     }
 
-    when (val currentEditor = editor) {
-        is Editor.Transaction -> {
+    BackHandler(enabled = pages.isNotEmpty()) { close() }
+
+    when (val page = pages.lastOrNull()) {
+        is Page.Transaction -> {
             TransactionEditorScreen(
                 viewModel = viewModel,
-                transactionId = currentEditor.transactionId,
-                onClose = { editor = null },
+                transactionId = page.id,
+                initialType = page.type,
+                onClose = ::close,
                 modifier = Modifier.fillMaxSize(),
             )
             return
         }
-        is Editor.Category -> {
+        is Page.Account -> {
+            AccountEditorScreen(
+                viewModel = accountsViewModel,
+                accountId = page.id,
+                onClose = ::close,
+                modifier = Modifier.fillMaxSize(),
+            )
+            return
+        }
+        is Page.Category -> {
             CategoryEditorScreen(
                 viewModel = viewModel,
-                categoryId = currentEditor.categoryId,
-                type = currentEditor.type,
-                onClose = { editor = null },
+                categoryId = page.id,
+                type = page.type,
+                onClose = ::close,
+                modifier = Modifier.fillMaxSize(),
+            )
+            return
+        }
+        Page.Categories -> {
+            CategoriesSettingsScreen(
+                viewModel = viewModel,
+                onEditCategory = { category -> open(Page.Category(category.id, category.type)) },
+                onAddCategory = { type -> open(Page.Category(id = null, type = type)) },
+                onClose = ::close,
+                modifier = Modifier.fillMaxSize(),
+            )
+            return
+        }
+        Page.Settings -> {
+            SettingsScreen(
+                viewModel = settingsViewModel,
+                onOpenCategories = { open(Page.Categories) },
+                onClose = ::close,
                 modifier = Modifier.fillMaxSize(),
             )
             return
@@ -153,13 +226,13 @@ private fun MoneyTimeApp(viewModel: MobileFinanceViewModel, settingsViewModel: S
         }
     }
 
-    Scaffold( // the tabs; the editor above returns before this
+    Scaffold( // the tabs; any open page above returns before this
         modifier = Modifier.fillMaxSize(),
         topBar = {
             TopAppBar(
                 title = { Text(tab.label) },
                 actions = {
-                    IconButton(onClick = { settingsOpen = true }) {
+                    IconButton(onClick = { open(Page.Settings) }) {
                         Icon(Icons.Filled.Settings, contentDescription = "Настройки")
                     }
                 },
@@ -168,7 +241,9 @@ private fun MoneyTimeApp(viewModel: MobileFinanceViewModel, settingsViewModel: S
         snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
             if (tab == Tab.Journal) {
-                FloatingActionButton(onClick = { editor = Editor.Transaction(transactionId = null) }) {
+                FloatingActionButton(
+                    onClick = { open(Page.Transaction(id = null, type = TransactionType.EXPENSE.storageValue)) },
+                ) {
                     Icon(Icons.Filled.Add, contentDescription = "Добавить запись")
                 }
             }
@@ -182,16 +257,16 @@ private fun MoneyTimeApp(viewModel: MobileFinanceViewModel, settingsViewModel: S
                     label = { Text(Tab.Journal.label) },
                 )
                 NavigationBarItem(
+                    selected = tab == Tab.Accounts,
+                    onClick = { tab = Tab.Accounts },
+                    icon = { Icon(Icons.Filled.AccountBalanceWallet, contentDescription = null) },
+                    label = { Text(Tab.Accounts.label) },
+                )
+                NavigationBarItem(
                     selected = tab == Tab.Stats,
                     onClick = { tab = Tab.Stats },
                     icon = { Icon(Icons.Filled.PieChart, contentDescription = null) },
                     label = { Text(Tab.Stats.label) },
-                )
-                NavigationBarItem(
-                    selected = tab == Tab.Categories,
-                    onClick = { tab = Tab.Categories },
-                    icon = { Icon(Icons.Filled.Category, contentDescription = null) },
-                    label = { Text(Tab.Categories.label) },
                 )
             }
         },
@@ -199,17 +274,18 @@ private fun MoneyTimeApp(viewModel: MobileFinanceViewModel, settingsViewModel: S
         when (tab) {
             Tab.Journal -> JournalScreen(
                 viewModel = viewModel,
-                onEditTransaction = { id -> editor = Editor.Transaction(id) },
+                onEditTransaction = { id -> open(Page.Transaction(id, TransactionType.EXPENSE.storageValue)) },
                 onDeleteRequested = onDeleteRequested,
                 contentPadding = innerPadding,
             )
-            Tab.Stats -> StatsScreen(viewModel = viewModel, contentPadding = innerPadding)
-            Tab.Categories -> CategoriesScreen(
-                viewModel = viewModel,
-                onEditCategory = { category -> editor = Editor.Category(category.id, category.type) },
-                onAddCategory = { type -> editor = Editor.Category(categoryId = null, type = type) },
+            Tab.Accounts -> AccountsScreen(
+                viewModel = accountsViewModel,
+                onEditAccount = { id -> open(Page.Account(id)) },
+                onAddAccount = { open(Page.Account(id = null)) },
+                onTransfer = { open(Page.Transaction(id = null, type = TransactionType.TRANSFER.storageValue)) },
                 contentPadding = innerPadding,
             )
+            Tab.Stats -> StatsScreen(viewModel = viewModel, contentPadding = innerPadding)
         }
     }
 }

@@ -12,6 +12,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.CurrencyExchange
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restore
@@ -49,6 +50,7 @@ import java.time.LocalDate
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel,
+    onOpenCategories: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -99,6 +101,15 @@ fun SettingsScreen(
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
 
+            SectionHeader("Справочники")
+            SettingsItem(
+                icon = Icons.Filled.Category,
+                title = "Категории",
+                description = "Добавить, переименовать, поменять порядок на кольце часов",
+                enabled = true,
+                onClick = onOpenCategories,
+            )
+
             SectionHeader("Курсы валют")
             SettingsItem(
                 icon = Icons.Filled.CurrencyExchange,
@@ -127,7 +138,7 @@ fun SettingsScreen(
             SettingsItem(
                 icon = Icons.Filled.Backup,
                 title = "Сохранить резервную копию",
-                description = "Файл со всеми записями и категориями",
+                description = "Файл со всеми счетами, записями и категориями",
                 enabled = !busy,
                 onClick = { saveBackup.launch("money-time-backup-${LocalDate.now()}.json") },
             )

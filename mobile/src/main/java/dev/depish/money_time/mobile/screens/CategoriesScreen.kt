@@ -13,9 +13,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -23,11 +25,13 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,6 +50,38 @@ import dev.depish.money_time.mobile.viewmodel.MobileFinanceViewModel
 
 private val EXPENSE = TransactionType.EXPENSE.storageValue
 private val INCOME = TransactionType.INCOME.storageValue
+
+/** [CategoriesScreen] as a page of its own, opened from the settings. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CategoriesSettingsScreen(
+    viewModel: MobileFinanceViewModel,
+    onEditCategory: (CategoryEntity) -> Unit,
+    onAddCategory: (type: String) -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Scaffold(
+        modifier = modifier,
+        topBar = {
+            TopAppBar(
+                title = { Text("Категории") },
+                navigationIcon = {
+                    IconButton(onClick = onClose) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
+                    }
+                },
+            )
+        },
+    ) { innerPadding ->
+        CategoriesScreen(
+            viewModel = viewModel,
+            onEditCategory = onEditCategory,
+            onAddCategory = onAddCategory,
+            contentPadding = innerPadding,
+        )
+    }
+}
 
 /**
  * Categories are managed on the phone only: it is the master, and every change here reaches the

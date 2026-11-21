@@ -78,19 +78,32 @@ fun TransactionRow(
             )
         },
         supportingContent = {
+            // "12:30 · Карта → Наличные · заметка"; the account only once there is more than one.
+            val where = when {
+                entry.isTransfer -> "${entry.account?.name ?: "?"} → ${entry.toAccount?.name ?: "?"}"
+                entry.showAccount -> entry.account?.name
+                else -> null
+            }
             Text(
-                text = note?.let { "${formatTime(entry.transaction.timestamp)} · $it" }
-                    ?: formatTime(entry.transaction.timestamp),
+                text = listOfNotNull(formatTime(entry.transaction.timestamp), where, note).joinToString(" · "),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         },
         trailingContent = {
+            val toAmount = entry.transaction.toAmountMinor
+            val toCurrency = entry.toAccount?.currency
             Text(
-                text = "$sign${formatAmount(entry.transaction.amountMinor, entry.currency)}",
+                text = if (entry.isTransfer && toAmount != null && toCurrency != null && toCurrency != entry.currency) {
+                    // Between currencies both sides matter: "10 $ → 29,90 руб.".
+                    "${formatAmount(entry.transaction.amountMinor, entry.currency)} → ${formatAmount(toAmount, toCurrency)}"
+                } else {
+                    "$sign${formatAmount(entry.transaction.amountMinor, entry.currency)}"
+                },
                 color = amountColor,
                 fontWeight = FontWeight.Medium,
                 style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
             )
         },
     )

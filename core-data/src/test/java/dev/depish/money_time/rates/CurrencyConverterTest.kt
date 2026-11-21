@@ -36,6 +36,16 @@ class CurrencyConverterTest {
     }
 
     @Test
+    fun `converts between two foreign currencies through the base one`() {
+        // 32.41 BYN back to dollars: 3241 / 3.2405 = 1000.15… → 10.00 USD.
+        assertEquals(1_000L, converter.fromBase(3_241, "USD"))
+        // 10 USD → 32.41 BYN → 931.05 RUB (3241 / 0.03481 = 93105.4…).
+        assertEquals(93_105L, converter.convert(1_000, "USD", "RUB"))
+        assertEquals(1_000L, converter.convert(1_000, "USD", "USD"))
+        assertNull(converter.convert(1_000, "USD", "EUR"))
+    }
+
+    @Test
     fun `no rate means no number rather than a wrong one`() {
         assertNull(converter.toBase(1_000, "EUR"))
     }

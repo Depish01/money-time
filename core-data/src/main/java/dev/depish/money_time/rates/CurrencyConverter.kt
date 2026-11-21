@@ -33,6 +33,23 @@ class CurrencyConverter(rates: List<ExchangeRateEntity>) {
         return BigDecimal(amountMinor).multiply(perUnit).setScale(0, RoundingMode.HALF_UP).longValueExact()
     }
 
+    /** The reverse of [toBase]; null when there is no rate. */
+    fun fromBase(baseMinor: Long, currency: String): Long? {
+        if (currency == Currencies.BASE) return baseMinor
+        val perUnit = basePerUnit[currency] ?: return null
+        return BigDecimal(baseMinor).divide(perUnit, 0, RoundingMode.HALF_UP).longValueExact()
+    }
+
+    /**
+     * What [amountMinor] of [from] is worth in [to] at the official rates, via the base currency.
+     * Only a suggestion for a transfer form: a bank's own rate and fees differ.
+     */
+    fun convert(amountMinor: Long, from: String, to: String): Long? {
+        if (from == to) return amountMinor
+        val base = toBase(amountMinor, from) ?: return null
+        return fromBase(base, to)
+    }
+
     /** Sums [amounts] into one base-currency total, keeping track of what was converted or missing. */
     fun total(amounts: Iterable<CurrencyAmount>): ConvertedTotal {
         var base = 0L

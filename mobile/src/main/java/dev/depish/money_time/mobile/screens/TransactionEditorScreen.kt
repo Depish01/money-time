@@ -45,6 +45,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.depish.money_time.data.AccountEntity
 import dev.depish.money_time.data.TransactionEntity
 import dev.depish.money_time.data.TransactionType
 import dev.depish.money_time.format.Currencies
@@ -52,8 +53,11 @@ import dev.depish.money_time.format.MAX_AMOUNT_INTEGER_DIGITS
 import dev.depish.money_time.format.formatAmountInput
 import dev.depish.money_time.format.formatDateTime
 import dev.depish.money_time.format.parseAmountMinor
+import dev.depish.money_time.mobile.components.AccountPicker
 import dev.depish.money_time.mobile.components.CategoryChips
 import dev.depish.money_time.mobile.viewmodel.MobileFinanceViewModel
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -62,10 +66,12 @@ import java.time.ZoneOffset
 
 private val EXPENSE = TransactionType.EXPENSE.storageValue
 private val INCOME = TransactionType.INCOME.storageValue
+private val TRANSFER = TransactionType.TRANSFER.storageValue
 
 /**
- * One screen for both cases. [transactionId] null means a new record; otherwise the row is loaded
- * once and the edited copy is written back through the repository, which re-stamps `updatedAt`.
+ * One screen for expenses, income and transfers. [transactionId] null means a new record;
+ * otherwise the row is loaded once and the edited copy is written back through the repository,
+ * which re-stamps `updatedAt`. [initialType] picks the type a new record starts with.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -74,17 +80,27 @@ fun TransactionEditorScreen(
     transactionId: String?,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    initialType: String = EXPENSE,
 ) {
     val expenseCategories by viewModel.expenseCategories.collectAsStateWithLifecycle()
     val incomeCategories by viewModel.incomeCategories.collectAsStateWithLifecycle()
     val allCategories by viewModel.allCategories.collectAsStateWithLifecycle()
+    val activeAccounts by viewModel.accounts.collectAsStateWithLifecycle()
+    val allAccounts by viewModel.allAccounts.collectAsStateWithLifecycle()
+    val defaultAccountId by viewModel.defaultAccountId.collectAsStateWithLifecycle()
+    val converter by viewModel.converter.collectAsStateWithLifecycle()
 
     var existing by remember(transactionId) { mutableStateOf<TransactionEntity?>(null) }
     var loaded by remember(transactionId) { mutableStateOf(transactionId == null) }
 
-    var type by remember(transactionId) { mutableStateOf(EXPENSE) }
+    var type by remember(transactionId) { mutableStateOf(initialType) }
     var amountText by remember(transactionId) { mutableStateOf("") }
     var categoryId by remember(transactionId) { mutableStateOf<String?>(null) }
+    var accountId by remember(transactionId) { mutableStateOf<String?>(null) }
+    var toAccountId by remember(transactionId) { mutableStateOf<String?>(null) }
+    var toAmountText by remember(transactionId) { mutableStateOf("") }
+    // Until the user types it, the received amount follows the official rate as a suggestion.
+    var toAmountEdited by remember(transactionId) { mutableStateOf(false) }
     var timestamp by remember(transactionId) { mutableStateOf(System.currentTimeMillis()) }
     var note by remember(transactionId) { mutableStateOf("") }
     var showDatePicker by remember { mutableStateOf(false) }
@@ -93,9 +109,7 @@ fun TransactionEditorScreen(
     LaunchedEffect(transactionId) {
         if (transactionId == null) return@LaunchedEffect
         val transaction = viewModel.loadTransaction(transactionId)
-        // TODO(accounts, stage 3): transfers get an editor of their own. This one knows only
-        //  expense and income, and saving a transfer through it would require a category.
-        if (transaction == null || transaction.type == TransactionType.TRANSFER.storageValue) {
+        if (transaction == null) {
             onClose()
             return@LaunchedEffect
         }
@@ -103,26 +117,61 @@ fun TransactionEditorScreen(
         type = transaction.type
         amountText = formatAmountInput(transaction.amountMinor)
         categoryId = transaction.categoryId
+        accountId = transaction.accountId
+        toAccountId = transaction.toAccountId
+        toAmountText = transaction.toAmountMinor?.let(::formatAmountInput).orEmpty()
+        toAmountEdited = transaction.toAmountMinor != null
         timestamp = transaction.timestamp
         note = transaction.note.orEmpty()
         loaded = true
     }
 
-    val activeCategories = if (type == EXPENSE) expenseCategories else incomeCategories
-    // A record booked under a category that was archived since keeps it: show it as a choice too,
-    // otherwise the editor would look like the record has no category at all.
-    val archivedCurrent = allCategories.firstOrNull {
-        it.id == categoryId && it.deleted && it.type == type
+    // A new record starts on the default account as soon as it is known.
+    LaunchedEffect(defaultAccountId, loaded) {
+        if (transactionId == null && accountId == null) accountId = defaultAccountId
     }
-    val categories = if (archivedCurrent != null) activeCategories + archivedCurrent else activeCategories
+
+    val accountsById = allAccounts.associateBy { it.id }
+    val account = accountId?.let(accountsById::get)
+    val toAccount = toAccountId?.let(accountsById::get)
+    // A record on an account archived since keeps it: offer it too, like archived categories.
+    fun choicesWith(current: AccountEntity?) =
+        if (current != null && current.deleted) activeAccounts + current else activeAccounts
+
     val amountMinor = parseAmountMinor(amountText) ?: 0L
-    val canSave = loaded && amountMinor > 0L && categoryId != null
+    val currency = account?.currency ?: Currencies.BASE
+    val toCurrency = toAccount?.currency ?: Currencies.BASE
+    val sameCurrency = currency == toCurrency
+
+    // Keeps the suggestion current while the user changes the amount or the accounts.
+    LaunchedEffect(type, amountMinor, currency, toCurrency, converter, toAmountEdited) {
+        if (type != TRANSFER || toAmountEdited || sameCurrency) return@LaunchedEffect
+        toAmountText = converter.convert(amountMinor, currency, toCurrency)
+            ?.takeIf { amountMinor > 0 }
+            ?.let(::formatAmountInput)
+            .orEmpty()
+    }
+
+    val toAmountMinor = if (sameCurrency) amountMinor else parseAmountMinor(toAmountText) ?: 0L
+
+    val canSave = loaded && amountMinor > 0L && account != null && when (type) {
+        TRANSFER -> toAccount != null && toAccount.id != account.id && toAmountMinor > 0L
+        else -> categoryId != null
+    }
 
     Scaffold(
         modifier = modifier,
         topBar = {
             TopAppBar(
-                title = { Text(if (transactionId == null) "Новая запись" else "Запись") },
+                title = {
+                    Text(
+                        when {
+                            transactionId != null -> "Запись"
+                            type == TRANSFER -> "Новый перевод"
+                            else -> "Новая запись"
+                        },
+                    )
+                },
                 navigationIcon = {
                     IconButton(onClick = onClose) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
@@ -149,7 +198,7 @@ fun TransactionEditorScreen(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
-            val options = listOf(EXPENSE to "Расход", INCOME to "Доход")
+            val options = listOf(EXPENSE to "Расход", INCOME to "Доход", TRANSFER to "Перевод")
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                 options.forEachIndexed { index, (value, label) ->
                     SegmentedButton(
@@ -168,33 +217,90 @@ fun TransactionEditorScreen(
                 }
             }
 
-            OutlinedTextField(
-                value = amountText,
-                onValueChange = { input -> amountText = sanitizeAmountInput(input) },
-                label = { Text("Сумма") },
-                placeholder = { Text("0") },
-                suffix = { Text(Currencies.label(Currencies.BASE)) },
-                singleLine = true,
-                textStyle = TextStyle(
-                    fontSize = MaterialTheme.typography.headlineMedium.fontSize,
-                    textAlign = TextAlign.End,
-                ),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                modifier = Modifier.fillMaxWidth(),
-            )
+            if (type == TRANSFER) {
+                AccountPicker(
+                    label = "Откуда",
+                    accounts = choicesWith(account),
+                    selected = account,
+                    onSelect = { accountId = it.id },
+                )
+                AmountField(
+                    label = if (sameCurrency) "Сумма" else "Списано",
+                    value = amountText,
+                    currency = currency,
+                    onValueChange = { amountText = it },
+                )
+                AccountPicker(
+                    label = "Куда",
+                    accounts = choicesWith(toAccount).filter { it.id != accountId },
+                    selected = toAccount,
+                    onSelect = {
+                        toAccountId = it.id
+                        // A new currency pair: the old figure no longer means anything.
+                        toAmountEdited = false
+                    },
+                )
+                if (toAccount != null && !sameCurrency) {
+                    Column {
+                        AmountField(
+                            label = "Получено",
+                            value = toAmountText,
+                            currency = toCurrency,
+                            onValueChange = {
+                                toAmountText = it
+                                toAmountEdited = true
+                            },
+                        )
+                        Text(
+                            text = transferHint(amountMinor, currency, toAmountMinor, toCurrency, toAmountEdited),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 16.dp, top = 4.dp),
+                        )
+                    }
+                }
+                if (toAccount != null && toAccount.id == accountId) {
+                    Text(
+                        text = "Выберите два разных счёта",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            } else {
+                AccountPicker(
+                    label = "Счёт",
+                    accounts = choicesWith(account),
+                    selected = account,
+                    onSelect = { accountId = it.id },
+                )
+                AmountField(
+                    label = "Сумма",
+                    value = amountText,
+                    currency = currency,
+                    onValueChange = { amountText = it },
+                )
 
-            Column {
-                Text(
-                    text = "Категория",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 8.dp),
-                )
-                CategoryChips(
-                    categories = categories,
-                    selectedId = categoryId,
-                    onSelect = { categoryId = it },
-                )
+                val activeCategories = if (type == EXPENSE) expenseCategories else incomeCategories
+                // A record booked under a category that was archived since keeps it: show it as a
+                // choice too, otherwise the editor would look like the record has no category.
+                val archivedCurrent = allCategories.firstOrNull {
+                    it.id == categoryId && it.deleted && it.type == type
+                }
+                val categories =
+                    if (archivedCurrent != null) activeCategories + archivedCurrent else activeCategories
+                Column {
+                    Text(
+                        text = "Категория",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
+                    CategoryChips(
+                        categories = categories,
+                        selectedId = categoryId,
+                        onSelect = { categoryId = it },
+                    )
+                }
             }
 
             Column {
@@ -225,16 +331,32 @@ fun TransactionEditorScreen(
 
             Button(
                 onClick = {
-                    val chosen = categoryId ?: return@Button
-                    viewModel.save(
-                        existing = existing,
-                        amountMinor = amountMinor,
-                        type = type,
-                        categoryId = chosen,
-                        timestamp = timestamp,
-                        note = note.trim().ifBlank { null },
-                        onSaved = onClose,
-                    )
+                    val from = account ?: return@Button
+                    val cleanNote = note.trim().ifBlank { null }
+                    if (type == TRANSFER) {
+                        val to = toAccount ?: return@Button
+                        viewModel.saveTransfer(
+                            existing = existing,
+                            fromAccountId = from.id,
+                            amountMinor = amountMinor,
+                            toAccountId = to.id,
+                            toAmountMinor = toAmountMinor,
+                            timestamp = timestamp,
+                            note = cleanNote,
+                            onSaved = onClose,
+                        )
+                    } else {
+                        viewModel.save(
+                            existing = existing,
+                            amountMinor = amountMinor,
+                            type = type,
+                            categoryId = categoryId ?: return@Button,
+                            accountId = from.id,
+                            timestamp = timestamp,
+                            note = cleanNote,
+                            onSaved = onClose,
+                        )
+                    }
                 },
                 enabled = canSave,
                 modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp),
@@ -284,6 +406,51 @@ fun TransactionEditorScreen(
         )
     }
 }
+
+@Composable
+private fun AmountField(label: String, value: String, currency: String, onValueChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = { onValueChange(sanitizeAmountInput(it)) },
+        label = { Text(label) },
+        placeholder = { Text("0") },
+        suffix = { Text(Currencies.label(currency)) },
+        singleLine = true,
+        textStyle = TextStyle(
+            fontSize = MaterialTheme.typography.headlineMedium.fontSize,
+            textAlign = TextAlign.End,
+        ),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+/**
+ * Under the received amount: the rate the two figures imply, which is what the user wants to
+ * compare with the bank statement, and where a suggested figure came from.
+ */
+private fun transferHint(
+    amountMinor: Long,
+    currency: String,
+    toAmountMinor: Long,
+    toCurrency: String,
+    edited: Boolean,
+): String {
+    if (amountMinor <= 0 || toAmountMinor <= 0) return "Сумма, которая пришла на счёт, — из выписки банка"
+    // Quoted the way rates are usually read, as "1 $ = 2,99 руб." rather than "1 руб. = 0,334 $":
+    // per one unit of whichever side is worth more.
+    val (unit, unitMinor, other, otherMinor) = if (toAmountMinor >= amountMinor) {
+        Quote(currency, amountMinor, toCurrency, toAmountMinor)
+    } else {
+        Quote(toCurrency, toAmountMinor, currency, amountMinor)
+    }
+    val rate = BigDecimal(otherMinor).divide(BigDecimal(unitMinor), 4, RoundingMode.HALF_UP)
+        .stripTrailingZeros().toPlainString().replace('.', ',')
+    val implied = "1 ${Currencies.label(unit)} = $rate ${Currencies.label(other)}"
+    return if (edited) "Курс перевода: $implied" else "По курсу НБРБ: $implied. Исправьте по выписке банка"
+}
+
+private data class Quote(val unit: String, val unitMinor: Long, val other: String, val otherMinor: Long)
 
 /**
  * Keeps the field to something [parseAmountMinor] accepts: digits, one decimal separator (shown

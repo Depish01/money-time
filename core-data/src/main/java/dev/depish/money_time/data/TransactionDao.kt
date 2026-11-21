@@ -60,6 +60,13 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions WHERE id = :id")
     suspend fun findById(id: String): TransactionEntity?
 
+    /**
+     * Records on either side of [accountId], deleted ones included: a deleted record can be
+     * restored, and it would come back in whatever currency the account has by then.
+     */
+    @Query("SELECT COUNT(*) FROM transactions WHERE accountId = :accountId OR toAccountId = :accountId")
+    suspend fun countForAccount(accountId: String): Int
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(transaction: TransactionEntity)
 

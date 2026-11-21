@@ -239,6 +239,9 @@ class FinanceRepository(
         syncTrigger.onLocalChange()
     }
 
+    /** Whether the account's currency is locked: see [updateAccounts]. */
+    suspend fun accountHasRecords(accountId: String): Boolean = transactionDao.countForAccount(accountId) > 0
+
     /** Archived, never deleted: past records still need the account's name and currency. */
     suspend fun setAccountArchived(id: String, archived: Boolean) {
         val current = accountDao.findById(id) ?: return
