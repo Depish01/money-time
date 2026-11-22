@@ -35,6 +35,7 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.depish.money_time.data.MoneyTimeGraph
 import dev.depish.money_time.data.TransactionEntity
 import dev.depish.money_time.data.TransactionType
@@ -164,6 +165,17 @@ private fun MoneyTimeApp(
 
     BackHandler(enabled = pages.isNotEmpty()) { close() }
 
+    // Back from a filtered journal drops the filter first, and from a category opened in the
+    // statistics goes back there: the tabs are not on the page stack, so without this Back would
+    // close the app.
+    var journalOpenedFromStats by rememberSaveable { mutableStateOf(false) }
+    val filterActive = viewModel.filter.collectAsStateWithLifecycle().value.isActive
+    BackHandler(enabled = pages.isEmpty() && tab == Tab.Journal && filterActive) {
+        viewModel.clearFilter()
+        if (journalOpenedFromStats) tab = Tab.Stats
+        journalOpenedFromStats = false
+    }
+
     when (val page = pages.lastOrNull()) {
         is Page.Transaction -> {
             TransactionEditorScreen(
@@ -257,7 +269,10 @@ private fun MoneyTimeApp(
             NavigationBar {
                 NavigationBarItem(
                     selected = tab == Tab.Journal,
-                    onClick = { tab = Tab.Journal },
+                    onClick = {
+                        tab = Tab.Journal
+                        journalOpenedFromStats = false
+                    },
                     icon = { Icon(Icons.AutoMirrored.Filled.List, contentDescription = null) },
                     label = { Text(Tab.Journal.label) },
                 )
@@ -290,7 +305,14 @@ private fun MoneyTimeApp(
                 onTransfer = { open(Page.Transaction(id = null, type = TransactionType.TRANSFER.storageValue)) },
                 contentPadding = innerPadding,
             )
-            Tab.Stats -> StatsScreen(viewModel = viewModel, contentPadding = innerPadding)
+            Tab.Stats -> StatsScreen(
+                viewModel = viewModel,
+                onShowInJournal = {
+                    tab = Tab.Journal
+                    journalOpenedFromStats = true
+                },
+                contentPadding = innerPadding,
+            )
         }
     }
 }

@@ -16,8 +16,12 @@ import dev.depish.money_time.rates.CurrencyConverter
 import java.time.Instant
 import java.time.YearMonth
 import java.time.ZoneId
+import dev.depish.money_time.search.JournalFilter
+import dev.depish.money_time.search.JournalPeriod
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -61,6 +65,18 @@ data class DayGroup(
     val income: ConvertedTotal,
     val items: List<TransactionUi>,
 )
+
+/** [found] is set while a filter is on: what it matched, in place of the month summary. */
+data class JournalUi(
+    val days: List<DayGroup>,
+    val found: FilterResult?,
+    /** True until the database has answered, so the screen does not flash "no records" on start. */
+    val loading: Boolean = false,
+)
+
+data class FilterResult(val count: Int, val expense: ConvertedTotal, val income: ConvertedTotal) {
+    val missingCurrencies: Set<String> get() = expense.missingCurrencies + income.missingCurrencies
+}
 
 data class MonthSummary(val expense: ConvertedTotal, val income: ConvertedTotal) {
     val balance: ConvertedTotal get() = income - expense
@@ -115,17 +131,31 @@ class MobileFinanceViewModel(private val repository: FinanceRepository) : ViewMo
     val allCategories: StateFlow<List<CategoryEntity>> =
         repository.categoriesIncludingArchived.stateInWhileSubscribed(emptyList())
 
-    /** Grouping happens here rather than in composition, so scrolling never re-buckets the list. */
-    val journal: StateFlow<List<DayGroup>> = combine(
-        repository.transactions,
+    private val _filter = MutableStateFlow(JournalFilter())
+
+    /** What the journal is narrowed down to. The chips and the search field show it as is. */
+    val filter: StateFlow<JournalFilter> = _filter.asStateFlow()
+
+    /**
+     * Grouping and filtering happen here rather than in composition, so scrolling never re-buckets
+     * the list. The filter is debounced: typing a word must not regroup the whole history per letter.
+     */
+    @OptIn(FlowPreview::class)
+    val journal: StateFlow<JournalUi> = combine(
+        repository.allTransactions,
         repository.categoriesIncludingArchived,
         repository.accountsIncludingArchived,
         repository.converter,
-    ) { transactions, categories, accounts, converter ->
+        // Only while there is text to type: chips and the initial empty filter apply at once.
+        _filter.debounce { if (it.query.isEmpty()) 0L else 200L },
+    ) { transactions, categories, accounts, converter, filter ->
         val categoriesById = categories.associateBy { it.id }
         val showAccount = accounts.count { !it.deleted } > 1
         val accountsById = accounts.associateBy { it.id }
-        transactions
+        fun total(rows: List<TransactionUi>) =
+            converter.total(rows.map { CurrencyAmount(it.currency, it.transaction.amountMinor) })
+
+        val rows = transactions
             .map {
                 TransactionUi(
                     transaction = it,
@@ -135,10 +165,17 @@ class MobileFinanceViewModel(private val repository: FinanceRepository) : ViewMo
                     showAccount = showAccount,
                 )
             }
+            .filter { row ->
+                !filter.isActive || filter.matches(
+                    transaction = row.transaction,
+                    categoryName = row.category?.name,
+                    accountName = row.account?.name,
+                    toAccountName = row.toAccount?.name,
+                )
+            }
+        val days = rows
             .groupBy { startOfDay(it.transaction.timestamp) }
             .map { (dayStart, items) ->
-                fun total(rows: List<TransactionUi>) =
-                    converter.total(rows.map { CurrencyAmount(it.currency, it.transaction.amountMinor) })
                 DayGroup(
                     label = formatDayLabel(dayStart),
                     expense = total(items.filter { it.isExpense }),
@@ -146,7 +183,32 @@ class MobileFinanceViewModel(private val repository: FinanceRepository) : ViewMo
                     items = items,
                 )
             }
-    }.stateInWhileSubscribed(emptyList())
+        JournalUi(
+            days = days,
+            found = if (filter.isActive) {
+                FilterResult(
+                    count = rows.size,
+                    expense = total(rows.filter { it.isExpense }),
+                    income = total(rows.filter { it.isIncome }),
+                )
+            } else {
+                null
+            },
+        )
+    }.stateInWhileSubscribed(JournalUi(emptyList(), found = null, loading = true))
+
+    fun updateFilter(change: (JournalFilter) -> JournalFilter) {
+        _filter.value = change(_filter.value)
+    }
+
+    fun clearFilter() {
+        _filter.value = JournalFilter()
+    }
+
+    /** From the statistics: the records behind one bar, i.e. one category in one month. */
+    fun showCategoryInJournal(categoryId: String, type: String, month: YearMonth) {
+        _filter.value = JournalFilter(type = type, categoryId = categoryId, period = JournalPeriod.month(month))
+    }
 
     val monthSummary: StateFlow<MonthSummary> = currentMonthUpdates()
         .flatMapLatest { month ->

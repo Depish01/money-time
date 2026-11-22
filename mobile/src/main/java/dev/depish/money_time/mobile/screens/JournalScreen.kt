@@ -10,6 +10,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import dev.depish.money_time.format.formatRecordCount
+import dev.depish.money_time.mobile.components.JournalFilterBar
+import dev.depish.money_time.mobile.viewmodel.FilterResult
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -45,38 +53,106 @@ fun JournalScreen(
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
 ) {
-    val days by viewModel.journal.collectAsStateWithLifecycle()
+    val journal by viewModel.journal.collectAsStateWithLifecycle()
     val summary by viewModel.monthSummary.collectAsStateWithLifecycle()
+    val filter by viewModel.filter.collectAsStateWithLifecycle()
+    val accounts by viewModel.allAccounts.collectAsStateWithLifecycle()
+    val categories by viewModel.allCategories.collectAsStateWithLifecycle()
+    val days = journal.days
+    val listState = rememberLazyListState()
 
-    LazyColumn(modifier = modifier.fillMaxSize(), contentPadding = contentPadding) {
-        item(key = "summary") { MonthSummaryCard(summary) }
+    // A new filter shows its results from the top. Not on the first composition, though: coming
+    // back to the tab or rotating the phone keeps the place in the list.
+    var shownFilter by remember { mutableStateOf(filter) }
+    LaunchedEffect(filter) {
+        if (filter != shownFilter) {
+            shownFilter = filter
+            listState.scrollToItem(0)
+        }
+    }
 
-        if (days.isEmpty()) {
-            item(key = "empty") {
-                Box(
-                    modifier = Modifier.fillMaxWidth().padding(top = 64.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "Записей пока нет",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(top = contentPadding.calculateTopPadding()),
+    ) {
+        JournalFilterBar(
+            filter = filter,
+            accounts = accounts,
+            categories = categories,
+            onChange = viewModel::updateFilter,
+            onClear = viewModel::clearFilter,
+        )
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding()),
+        ) {
+            item(key = "summary") {
+                val found = journal.found
+                if (found != null) FilterResultCard(found) else MonthSummaryCard(summary)
+            }
+
+            if (days.isEmpty() && !journal.loading) {
+                item(key = "empty") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(top = 48.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = if (filter.isActive) "Ничего не найдено" else "Записей пока нет",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (filter.isActive) {
+                            TextButton(onClick = viewModel::clearFilter) { Text("Сбросить фильтр") }
+                        }
+                    }
+                }
+            }
+
+            days.forEach { day ->
+                item(key = "header-${day.label}") { DayHeader(day) }
+                items(day.items, key = { it.transaction.id }) { entry ->
+                    SwipeToDelete(onDelete = { onDeleteRequested(entry.transaction) }) {
+                        TransactionRow(
+                            entry = entry,
+                            onClick = { onEditTransaction(entry.transaction.id) },
+                        )
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
                 }
             }
         }
+    }
+}
 
-        days.forEach { day ->
-            item(key = "header-${day.label}") { DayHeader(day) }
-            items(day.items, key = { it.transaction.id }) { entry ->
-                SwipeToDelete(onDelete = { onDeleteRequested(entry.transaction) }) {
-                    TransactionRow(
-                        entry = entry,
-                        onClick = { onEditTransaction(entry.transaction.id) },
-                    )
+/** In place of the month summary while a filter is on: how much the matching records add up to. */
+@Composable
+private fun FilterResultCard(found: FilterResult) {
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = "Найдено: ${formatRecordCount(found.count)}",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            // Only what is there: a search over coffee has no income worth a "0 руб." cell.
+            val hasExpense = found.expense.baseMinor > 0 || !found.expense.isComplete
+            val hasIncome = found.income.baseMinor > 0 || !found.income.isComplete
+            if (hasExpense || hasIncome) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(32.dp),
+                ) {
+                    if (hasExpense) SummaryCell("Расход", found.expense, MaterialTheme.moneyColors.expense)
+                    if (hasIncome) SummaryCell("Доход", found.income, MaterialTheme.moneyColors.income)
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
             }
+            MissingRatesNote(found.missingCurrencies, modifier = Modifier.padding(top = 8.dp))
         }
     }
 }

@@ -1,5 +1,6 @@
 package dev.depish.money_time.format
 
+import dev.depish.money_time.search.JournalPeriod
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
@@ -59,6 +60,37 @@ fun formatDayLabel(timestampMillis: Long): String {
 /** Title of the statistics month picker: "Сентябрь 2026". */
 fun formatMonthTitle(month: YearMonth): String =
     monthYear.format(month.atDay(1)).replaceFirstChar { it.titlecase(UI_LOCALE) }
+
+/**
+ * The journal's period filter: "Ноябрь 2026", "2026 год", "17 сент.", "17–20 нояб.", "1 сент. – 17 нояб.",
+ * "01.12.2025 – 17.01.2026". Days get their year only when it is not the current one.
+ */
+fun formatPeriod(period: JournalPeriod, today: LocalDate = LocalDate.now()): String {
+    period.wholeMonth?.let { return formatMonthTitle(it) }
+    period.wholeYear?.let { return "$it год" }
+    val thisYear = period.start.year == today.year && period.endInclusive.year == today.year
+    fun day(date: LocalDate) =
+        if (thisYear) "${date.dayOfMonth} ${SHORT_MONTHS[date.monthValue - 1]}" else numericDate.format(date)
+    val sameMonth = thisYear && period.start.month == period.endInclusive.month
+    return when {
+        period.start == period.endInclusive -> day(period.start)
+        // "17–20 нояб.": the month once is enough.
+        sameMonth -> "${period.start.dayOfMonth}–${day(period.endInclusive)}"
+        else -> "${day(period.start)} – ${day(period.endInclusive)}"
+    }
+}
+
+/** "1 запись", "3 записи", "11 записей", "21 запись". */
+fun formatRecordCount(count: Int): String {
+    val lastTwo = count % 100
+    val word = when {
+        lastTwo in 11..14 -> "записей"
+        count % 10 == 1 -> "запись"
+        count % 10 in 2..4 -> "записи"
+        else -> "записей"
+    }
+    return "$count $word"
+}
 
 /** Date button in the editor: "12 сент. 2026, 14:30". */
 fun formatDateTime(timestampMillis: Long): String =

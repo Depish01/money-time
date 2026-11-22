@@ -24,7 +24,11 @@ class FinanceRepository(
     private val exchangeRateDao: ExchangeRateDao,
     private val syncTrigger: SyncTrigger = SyncTrigger {},
 ) {
+    /** The latest records only: enough for the watch, which shows a short list. */
     val transactions: Flow<List<TransactionEntity>> = transactionDao.observeRecent()
+
+    /** Every live record, for the phone journal and its search. */
+    val allTransactions: Flow<List<TransactionEntity>> = transactionDao.observeAll()
     val categories: Flow<List<CategoryEntity>> = categoryDao.observeAll()
 
     /** For resolving a transaction's category: archived ones included, see [CategoryDao.observeEverything]. */

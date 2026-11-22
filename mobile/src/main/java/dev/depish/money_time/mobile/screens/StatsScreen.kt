@@ -1,6 +1,7 @@
 package dev.depish.money_time.mobile.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,6 +53,8 @@ private val INCOME = TransactionType.INCOME.storageValue
 @Composable
 fun StatsScreen(
     viewModel: MobileFinanceViewModel,
+    /** Called after the journal filter is set to one category's records. */
+    onShowInJournal: () -> Unit,
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
 ) {
@@ -111,7 +114,14 @@ fun StatsScreen(
         }
 
         items(stats.rows, key = { it.categoryId }) { row ->
-            CategoryStatRow(row = row, barColor = barColor)
+            CategoryStatRow(
+                row = row,
+                barColor = barColor,
+                onClick = {
+                    viewModel.showCategoryInJournal(row.categoryId, type, month)
+                    onShowInJournal()
+                },
+            )
         }
     }
 }
@@ -150,8 +160,8 @@ private fun TypeSelector(type: String, onSelect: (String) -> Unit, modifier: Mod
 }
 
 @Composable
-private fun CategoryStatRow(row: CategoryStat, barColor: Color) {
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+private fun CategoryStatRow(row: CategoryStat, barColor: Color, onClick: () -> Unit) {
+    Column(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
                 imageVector = categoryIconFor(row.icon),

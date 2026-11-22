@@ -16,6 +16,10 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions WHERE deleted = 0 ORDER BY timestamp DESC LIMIT :limit")
     fun observeRecent(limit: Int = 200): Flow<List<TransactionEntity>>
 
+    /** The whole history, newest first: the phone journal scrolls and searches all of it. */
+    @Query("SELECT * FROM transactions WHERE deleted = 0 ORDER BY timestamp DESC")
+    fun observeAll(): Flow<List<TransactionEntity>>
+
     /**
      * One sum per currency, since amounts in different currencies cannot be added up in SQL; the
      * caller converts them (see [dev.depish.money_time.rates.CurrencyConverter]). Sums are in minor
