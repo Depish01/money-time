@@ -53,5 +53,6 @@ dependencies {
     implementation(libs.lifecycle.viewmodel.compose)
     implementation(libs.lifecycle.runtime.compose)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.work.runtime.ktx)
     debugImplementation(libs.ui.tooling)
 }

@@ -12,6 +12,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.CurrencyExchange
@@ -58,6 +59,7 @@ import java.time.LocalDate
 fun SettingsScreen(
     viewModel: SettingsViewModel,
     onOpenCategories: () -> Unit,
+    onOpenRecurring: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -118,6 +120,13 @@ fun SettingsScreen(
                 description = "Добавить, переименовать, поменять порядок на кольце часов",
                 enabled = true,
                 onClick = onOpenCategories,
+            )
+            SettingsItem(
+                icon = Icons.Filled.Autorenew,
+                title = "Регулярные платежи",
+                description = "Аренда, подписки, зарплата: напоминание в день платежа",
+                enabled = true,
+                onClick = onOpenRecurring,
             )
 
             SectionHeader("Часы")

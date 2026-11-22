@@ -52,6 +52,9 @@ fun JournalScreen(
     onDeleteRequested: (TransactionEntity) -> Unit,
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
+    /** Recurring payments waiting for a decision; shown above the month, not in search results. */
+    duePayments: @Composable () -> Unit = {},
+    hasDuePayments: Boolean = false,
 ) {
     val journal by viewModel.journal.collectAsStateWithLifecycle()
     val summary by viewModel.monthSummary.collectAsStateWithLifecycle()
@@ -64,6 +67,11 @@ fun JournalScreen(
     // A new filter shows its results from the top. Not on the first composition, though: coming
     // back to the tab or rotating the phone keeps the place in the list.
     var shownFilter by remember { mutableStateOf(filter) }
+    // The payments load after the records: the card appears above a list that is already laid out,
+    // and the list would keep showing the month card first, hiding it. At the top, show it.
+    LaunchedEffect(hasDuePayments) {
+        if (hasDuePayments && listState.firstVisibleItemIndex <= 1) listState.scrollToItem(0)
+    }
     LaunchedEffect(filter) {
         if (filter != shownFilter) {
             shownFilter = filter
@@ -88,6 +96,7 @@ fun JournalScreen(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding()),
         ) {
+            if (!filter.isActive) item(key = "due") { duePayments() }
             item(key = "summary") {
                 val found = journal.found
                 if (found != null) FilterResultCard(found) else MonthSummaryCard(summary)

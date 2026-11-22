@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -40,20 +39,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.depish.money_time.data.AccountEntity
 import dev.depish.money_time.data.TransactionEntity
 import dev.depish.money_time.data.TransactionType
 import dev.depish.money_time.format.Currencies
-import dev.depish.money_time.format.MAX_AMOUNT_INTEGER_DIGITS
 import dev.depish.money_time.format.formatAmountInput
 import dev.depish.money_time.format.formatDateTime
 import dev.depish.money_time.format.parseAmountMinor
 import dev.depish.money_time.mobile.components.AccountPicker
+import dev.depish.money_time.mobile.components.AmountField
 import dev.depish.money_time.mobile.components.CategoryChips
 import dev.depish.money_time.mobile.viewmodel.MobileFinanceViewModel
 import java.math.BigDecimal
@@ -81,6 +77,12 @@ fun TransactionEditorScreen(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     initialType: String = EXPENSE,
+    /**
+     * A new record paying occurrence [fromRecurringIndex] of this recurring payment: prefilled
+     * from it, and settling it on save. Used when the amount or account differs this time.
+     */
+    fromRecurringId: String? = null,
+    fromRecurringIndex: Int = -1,
 ) {
     val expenseCategories by viewModel.expenseCategories.collectAsStateWithLifecycle()
     val incomeCategories by viewModel.incomeCategories.collectAsStateWithLifecycle()
@@ -124,6 +126,22 @@ fun TransactionEditorScreen(
         timestamp = transaction.timestamp
         note = transaction.note.orEmpty()
         loaded = true
+    }
+
+    LaunchedEffect(fromRecurringId) {
+        if (transactionId != null || fromRecurringId == null) return@LaunchedEffect
+        val payment = viewModel.loadRecurring(fromRecurringId) ?: return@LaunchedEffect
+        type = payment.type
+        // Empty for a payment whose amount differs every time: that is what the user is here to type.
+        amountText = if (payment.hasFixedAmount) formatAmountInput(payment.amountMinor) else ""
+        categoryId = payment.categoryId
+        accountId = payment.accountId
+        note = payment.title
+        val due = payment.occurrence(fromRecurringIndex.coerceAtLeast(0))
+        // Paid late, it still belongs to the day it was due; on the day itself, now.
+        if (due != LocalDate.now()) {
+            timestamp = due.atTime(LocalTime.NOON).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        }
     }
 
     // A new record starts on the default account as soon as it is known.
@@ -354,7 +372,12 @@ fun TransactionEditorScreen(
                             accountId = from.id,
                             timestamp = timestamp,
                             note = cleanNote,
-                            onSaved = onClose,
+                            onSaved = {
+                                if (fromRecurringId != null) {
+                                    viewModel.markRecurringBooked(fromRecurringId, fromRecurringIndex)
+                                }
+                                onClose()
+                            },
                         )
                     }
                 },
@@ -407,24 +430,6 @@ fun TransactionEditorScreen(
     }
 }
 
-@Composable
-private fun AmountField(label: String, value: String, currency: String, onValueChange: (String) -> Unit) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = { onValueChange(sanitizeAmountInput(it)) },
-        label = { Text(label) },
-        placeholder = { Text("0") },
-        suffix = { Text(Currencies.label(currency)) },
-        singleLine = true,
-        textStyle = TextStyle(
-            fontSize = MaterialTheme.typography.headlineMedium.fontSize,
-            textAlign = TextAlign.End,
-        ),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-        modifier = Modifier.fillMaxWidth(),
-    )
-}
-
 /**
  * Under the received amount: the rate the two figures imply, which is what the user wants to
  * compare with the bank statement, and where a suggested figure came from.
@@ -451,35 +456,6 @@ private fun transferHint(
 }
 
 private data class Quote(val unit: String, val unitMinor: Long, val other: String, val otherMinor: Long)
-
-/**
- * Keeps the field to something [parseAmountMinor] accepts: digits, one decimal separator (shown
- * as the Russian comma whichever key was pressed) and at most two digits after it.
- */
-private fun sanitizeAmountInput(input: String): String {
-    val builder = StringBuilder()
-    var separatorSeen = false
-    var integerDigits = 0
-    var fractionDigits = 0
-    for (char in input) {
-        when {
-            char == ',' || char == '.' -> if (!separatorSeen) {
-                separatorSeen = true
-                builder.append(',')
-            }
-            !char.isDigit() -> Unit
-            separatorSeen -> if (fractionDigits < 2) {
-                fractionDigits++
-                builder.append(char)
-            }
-            integerDigits < MAX_AMOUNT_INTEGER_DIGITS -> {
-                integerDigits++
-                builder.append(char)
-            }
-        }
-    }
-    return builder.toString()
-}
 
 /** [DatePicker] works in UTC midnights, the record in local time; these two keep them apart. */
 private fun toUtcDateMillis(timestampMillis: Long): Long {

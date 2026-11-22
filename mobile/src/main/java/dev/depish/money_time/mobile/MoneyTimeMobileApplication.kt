@@ -2,6 +2,7 @@ package dev.depish.money_time.mobile
 
 import android.app.Application
 import dev.depish.money_time.data.MoneyTimeGraph
+import dev.depish.money_time.mobile.recurring.RecurringReminders
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -22,6 +23,14 @@ class MoneyTimeMobileApplication : Application() {
             // After the push, which must not wait out a network timeout when offline. Rates are needed
             // for totals in foreign currencies; refetched only when 6 hours old, and pushed on arrival.
             MoneyTimeGraph.rateUpdater(this@MoneyTimeMobileApplication).refreshIfStale()
+        }
+        applicationScope.launch {
+            RecurringReminders.notifyDue(this@MoneyTimeMobileApplication)
+            RecurringReminders.scheduleNext(this@MoneyTimeMobileApplication)
+        }
+        // A payment settled or deleted in the app takes its notification with it.
+        applicationScope.launch {
+            repository.recurringPayments.collect { RecurringReminders.dismissSettled(this@MoneyTimeMobileApplication, it) }
         }
     }
 }

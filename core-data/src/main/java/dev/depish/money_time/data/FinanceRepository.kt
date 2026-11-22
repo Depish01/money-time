@@ -7,6 +7,11 @@ import dev.depish.money_time.format.ConvertedTotal
 import dev.depish.money_time.rates.CurrencyConverter
 import dev.depish.money_time.rates.ExchangeRateDao
 import dev.depish.money_time.rates.ExchangeRateEntity
+import dev.depish.money_time.recurring.RecurringPaymentDao
+import dev.depish.money_time.recurring.RecurringPaymentEntity
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -22,6 +27,7 @@ class FinanceRepository(
     private val categoryDao: CategoryDao,
     private val accountDao: AccountDao,
     private val exchangeRateDao: ExchangeRateDao,
+    private val recurringDao: RecurringPaymentDao,
     private val syncTrigger: SyncTrigger = SyncTrigger {},
 ) {
     /** The latest records only: enough for the watch, which shows a short list. */
@@ -263,6 +269,65 @@ class FinanceRepository(
         updateAccounts(changed)
     }
 
+    // --- recurring payments ---
+
+    val recurringPayments: Flow<List<RecurringPaymentEntity>> = recurringDao.observeAll()
+
+    suspend fun findRecurring(id: String): RecurringPaymentEntity? = recurringDao.findById(id)
+
+    suspend fun saveRecurring(payment: RecurringPaymentEntity) {
+        recurringDao.upsert(listOf(payment.copy(updatedAt = System.currentTimeMillis())))
+    }
+
+    suspend fun deleteRecurring(id: String) = recurringDao.delete(id, System.currentTimeMillis())
+
+    suspend fun markRecurringNotified(id: String, index: Int) = recurringDao.markNotified(id, index)
+
+    /**
+     * Settles occurrence [index] of [paymentId]: books it when [amountMinor] is given, skips it when
+     * null (or 0, for a payment without a fixed amount). Does nothing, and returns false, when
+     * that occurrence was settled already, so a tap on the notification and one in the journal
+     * cannot book it twice.
+     *
+     * The record is dated the day the payment was due: catching up on a missed month should land in
+     * that month. Due today, it gets the current time like any new record.
+     */
+    suspend fun settleRecurring(
+        paymentId: String,
+        index: Int,
+        amountMinor: Long?,
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): Boolean {
+        val payment = recurringDao.findById(paymentId) ?: return false
+        if (recurringDao.advance(paymentId, index, System.currentTimeMillis()) == 0) return false
+        if (amountMinor != null && amountMinor > 0) {
+            val due = payment.occurrence(index)
+            val now = System.currentTimeMillis()
+            val timestamp = if (due == LocalDate.now(zone)) {
+                now
+            } else {
+                due.atTime(LocalTime.NOON).atZone(zone).toInstant().toEpochMilli()
+            }
+            addTransaction(
+                amountMinor = amountMinor,
+                type = payment.type,
+                categoryId = payment.categoryId,
+                timestamp = timestamp,
+                note = payment.title,
+                accountId = payment.accountId,
+            )
+        }
+        return true
+    }
+
+    /**
+     * Moves the payment past occurrence [index] after the user booked it through the full editor,
+     * which wrote the record itself.
+     */
+    suspend fun markRecurringBooked(paymentId: String, index: Int) {
+        recurringDao.advance(paymentId, index, System.currentTimeMillis())
+    }
+
     // --- backup ---
 
     /** Everything, archived categories and accounts and deleted transactions included; see [BackupFormat]. */
@@ -271,6 +336,7 @@ class FinanceRepository(
         accounts = accountDao.all(),
         categories = categoryDao.all(),
         transactions = transactionDao.all(),
+        recurring = recurringDao.all(),
     )
 
     /**
@@ -291,6 +357,13 @@ class FinanceRepository(
         if (plan.accounts.isNotEmpty()) accountDao.upsert(plan.accounts)
         if (plan.categories.isNotEmpty()) categoryDao.upsert(plan.categories)
         if (plan.transactions.isNotEmpty()) transactionDao.upsert(plan.transactions)
+        // Templates are not synced or counted in the plan; newer wins, as for everything else.
+        val localRecurring = recurringDao.all().associateBy { it.id }
+        val newerRecurring = contents.recurring.filter { incoming ->
+            val local = localRecurring[incoming.id]
+            local == null || incoming.updatedAt > local.updatedAt
+        }
+        if (newerRecurring.isNotEmpty()) recurringDao.upsert(newerRecurring)
         if (!plan.isEmpty) syncTrigger.onLocalChange()
         return plan
     }

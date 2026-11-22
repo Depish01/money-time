@@ -1,5 +1,6 @@
 package dev.depish.money_time.format
 
+import dev.depish.money_time.recurring.RepeatUnit
 import dev.depish.money_time.search.JournalPeriod
 import dev.depish.money_time.stats.BucketUnit
 import dev.depish.money_time.stats.StatsScale
@@ -127,3 +128,25 @@ private val monthYear = DateTimeFormatter.ofPattern("LLLL yyyy", UI_LOCALE)
 private val dateTime = DateTimeFormatter.ofPattern("d MMMM yyyy, HH:mm", UI_LOCALE)
 private val time = DateTimeFormatter.ofPattern("HH:mm", UI_LOCALE)
 private val numericDate = DateTimeFormatter.ofPattern("dd.MM.yyyy", UI_LOCALE)
+
+// --- recurring payments ---
+
+/** Locative plural, for "по понедельникам". */
+private val WEEKDAYS_PLURAL = listOf(
+    "понедельникам", "вторникам", "средам", "четвергам", "пятницам", "субботам", "воскресеньям",
+)
+
+/** "Каждый месяц, 5-го", "Каждую неделю, по средам", "Каждый год, 5 марта". */
+fun formatRepeat(unit: RepeatUnit, start: LocalDate): String = when (unit) {
+    RepeatUnit.WEEK -> "Каждую неделю, по ${WEEKDAYS_PLURAL[start.dayOfWeek.value - 1]}"
+    RepeatUnit.MONTH -> "Каждый месяц, ${start.dayOfMonth}-го"
+    RepeatUnit.YEAR -> "Каждый год, ${start.format(dayMonth)}"
+}
+
+/** When a recurring payment is next due: "сегодня", "завтра", "вчера", "5 декабря", "5 декабря 2027". */
+fun formatDueDate(date: LocalDate, today: LocalDate = LocalDate.now()): String = when (date) {
+    today -> "сегодня"
+    today.plusDays(1) -> "завтра"
+    today.minusDays(1) -> "вчера"
+    else -> date.format(if (date.year == today.year) dayMonth else dayMonthYear)
+}

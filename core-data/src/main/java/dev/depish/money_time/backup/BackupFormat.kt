@@ -5,6 +5,8 @@ import dev.depish.money_time.data.CategoryEntity
 import dev.depish.money_time.data.DefaultAccounts
 import dev.depish.money_time.data.TransactionEntity
 import dev.depish.money_time.data.TransactionType
+import dev.depish.money_time.recurring.RecurringPaymentEntity
+import dev.depish.money_time.recurring.RepeatUnit
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -15,6 +17,8 @@ class BackupContents(
     val accounts: List<AccountEntity>,
     val categories: List<CategoryEntity>,
     val transactions: List<TransactionEntity>,
+    /** Recurring payment templates, tombstones included; absent from files before they existed. */
+    val recurring: List<RecurringPaymentEntity> = emptyList(),
 )
 
 /** A file that is not a backup, is damaged, or comes from a newer app. [message] is shown to the user. */
@@ -49,6 +53,7 @@ object BackupFormat {
         put("accounts", JSONArray().apply { contents.accounts.forEach { put(it.toJson()) } })
         put("categories", JSONArray().apply { contents.categories.forEach { put(it.toJson()) } })
         put("transactions", JSONArray().apply { contents.transactions.forEach { put(it.toJson()) } })
+        put("recurring", JSONArray().apply { contents.recurring.forEach { put(it.toJson()) } })
     }.toString(1)
 
     fun decode(text: String): BackupContents {
@@ -70,6 +75,7 @@ object BackupFormat {
                 accounts = root.optJSONArray("accounts")?.objects()?.map { it.toAccount() }.orEmpty(),
                 categories = root.getJSONArray("categories").objects().map { it.toCategory() },
                 transactions = root.getJSONArray("transactions").objects().map { it.toTransaction() },
+                recurring = root.optJSONArray("recurring")?.objects()?.map { it.toRecurring() }.orEmpty(),
             )
         } catch (e: JSONException) {
             throw BackupFormatException("Файл копии повреждён", e)
@@ -166,6 +172,42 @@ object BackupFormat {
             updatedAt = getLong("updatedAt"),
             deleted = getBoolean("deleted"),
             synced = false,
+        )
+    }
+
+    private fun RecurringPaymentEntity.toJson() = JSONObject().apply {
+        put("id", id)
+        put("title", title)
+        put("amountMinor", amountMinor)
+        put("type", type)
+        put("categoryId", categoryId)
+        put("accountId", accountId)
+        put("repeat", repeat)
+        put("startEpochDay", startEpochDay)
+        put("nextIndex", nextIndex)
+        put("notifiedIndex", notifiedIndex)
+        put("updatedAt", updatedAt)
+        put("deleted", deleted)
+    }
+
+    private fun JSONObject.toRecurring(): RecurringPaymentEntity {
+        val type = getString("type").requireKnownType()
+        if (type == TransactionType.TRANSFER.storageValue) throw JSONException("recurring transfer")
+        val amountMinor = getLong("amountMinor")
+        if (amountMinor < 0) throw JSONException("negative amount")
+        return RecurringPaymentEntity(
+            id = getString("id"),
+            title = getString("title"),
+            amountMinor = amountMinor,
+            type = type,
+            categoryId = getString("categoryId"),
+            accountId = getString("accountId"),
+            repeat = RepeatUnit.fromStorage(getString("repeat")).storageValue,
+            startEpochDay = getLong("startEpochDay"),
+            nextIndex = getInt("nextIndex"),
+            notifiedIndex = getInt("notifiedIndex"),
+            updatedAt = getLong("updatedAt"),
+            deleted = getBoolean("deleted"),
         )
     }
 

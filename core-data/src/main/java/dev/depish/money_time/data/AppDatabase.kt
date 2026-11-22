@@ -13,8 +13,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CategoryEntity::class,
         AccountEntity::class,
         dev.depish.money_time.rates.ExchangeRateEntity::class,
+        dev.depish.money_time.recurring.RecurringPaymentEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -22,6 +23,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun categoryDao(): CategoryDao
     abstract fun accountDao(): AccountDao
     abstract fun exchangeRateDao(): dev.depish.money_time.rates.ExchangeRateDao
+    abstract fun recurringPaymentDao(): dev.depish.money_time.recurring.RecurringPaymentDao
 
     companion object {
         /** v2 adds the columns the phone/watch sync needs: tombstones, edit time, dial order. */
@@ -152,6 +154,28 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** v6 adds recurring payments: phone-only templates, nothing to migrate. */
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE recurring_payments (" +
+                        "id TEXT NOT NULL, " +
+                        "title TEXT NOT NULL, " +
+                        "amountMinor INTEGER NOT NULL, " +
+                        "type TEXT NOT NULL, " +
+                        "categoryId TEXT NOT NULL, " +
+                        "accountId TEXT NOT NULL, " +
+                        "`repeat` TEXT NOT NULL, " +
+                        "startEpochDay INTEGER NOT NULL, " +
+                        "nextIndex INTEGER NOT NULL, " +
+                        "notifiedIndex INTEGER NOT NULL, " +
+                        "updatedAt INTEGER NOT NULL, " +
+                        "deleted INTEGER NOT NULL, " +
+                        "PRIMARY KEY(id))",
+                )
+            }
+        }
+
         @Volatile
         private var instance: AppDatabase? = null
 
@@ -161,7 +185,8 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "money_time.db",
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build().also { instance = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .build().also { instance = it }
             }
     }
 }

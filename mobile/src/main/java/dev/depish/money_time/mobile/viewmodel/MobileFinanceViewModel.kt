@@ -310,6 +310,14 @@ class MobileFinanceViewModel(private val repository: FinanceRepository) : ViewMo
 
     suspend fun loadTransaction(id: String): TransactionEntity? = repository.findTransaction(id)
 
+    suspend fun loadRecurring(id: String) = repository.findRecurring(id)
+
+    /** After the editor booked a recurring payment's occurrence [index] itself. */
+    fun markRecurringBooked(paymentId: String, index: Int) {
+        if (index < 0) return
+        viewModelScope.launch { repository.markRecurringBooked(paymentId, index) }
+    }
+
     /** [existing] null means a new record; otherwise the same row is updated in place. */
     fun save(
         existing: TransactionEntity?,

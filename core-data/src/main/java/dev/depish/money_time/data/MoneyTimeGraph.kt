@@ -26,6 +26,7 @@ object MoneyTimeGraph {
                     database.categoryDao(),
                     database.accountDao(),
                     database.exchangeRateDao(),
+                    database.recurringPaymentDao(),
                 ) {
                     // Resolved lazily: the sync manager needs the repository that is being built here.
                     syncManager(appContext).requestPush()

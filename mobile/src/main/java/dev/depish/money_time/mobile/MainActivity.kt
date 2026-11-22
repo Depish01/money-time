@@ -1,5 +1,6 @@
 package dev.depish.money_time.mobile
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -7,6 +8,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.AccountBalanceWallet
@@ -27,6 +29,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,6 +38,7 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.depish.money_time.data.MoneyTimeGraph
 import dev.depish.money_time.data.TransactionEntity
@@ -43,7 +47,10 @@ import dev.depish.money_time.mobile.screens.AccountEditorScreen
 import dev.depish.money_time.mobile.screens.AccountsScreen
 import dev.depish.money_time.mobile.screens.CategoriesSettingsScreen
 import dev.depish.money_time.mobile.screens.CategoryEditorScreen
+import dev.depish.money_time.mobile.screens.DuePaymentsCard
 import dev.depish.money_time.mobile.screens.JournalScreen
+import dev.depish.money_time.mobile.screens.RecurringEditorScreen
+import dev.depish.money_time.mobile.screens.RecurringListScreen
 import dev.depish.money_time.mobile.screens.SettingsScreen
 import dev.depish.money_time.mobile.screens.StatsScreen
 import dev.depish.money_time.mobile.screens.TransactionEditorScreen
@@ -52,6 +59,8 @@ import dev.depish.money_time.mobile.viewmodel.AccountsViewModel
 import dev.depish.money_time.mobile.viewmodel.AccountsViewModelFactory
 import dev.depish.money_time.mobile.viewmodel.MobileFinanceViewModel
 import dev.depish.money_time.mobile.viewmodel.MobileFinanceViewModelFactory
+import dev.depish.money_time.mobile.viewmodel.RecurringViewModel
+import dev.depish.money_time.mobile.viewmodel.RecurringViewModelFactory
 import dev.depish.money_time.mobile.viewmodel.SettingsViewModel
 import dev.depish.money_time.mobile.viewmodel.SettingsViewModelFactory
 import kotlinx.coroutines.launch
@@ -64,8 +73,16 @@ private enum class Tab(val label: String) {
 
 /** A screen opened above the tabs. They stack: Settings → Categories → one category. */
 private sealed interface Page {
-    /** Null [id] opens the editor on a new record of [type]. */
-    data class Transaction(val id: String?, val type: String) : Page
+    /**
+     * Null [id] opens the editor on a new record of [type]; with [recurringId] that new record pays
+     * occurrence [recurringIndex] of a recurring payment.
+     */
+    data class Transaction(
+        val id: String?,
+        val type: String,
+        val recurringId: String? = null,
+        val recurringIndex: Int = -1,
+    ) : Page
 
     data class Account(val id: String?) : Page
 
@@ -75,6 +92,11 @@ private sealed interface Page {
     data object Categories : Page
 
     data object Settings : Page
+
+    data object RecurringList : Page
+
+    /** Null [id] creates a new recurring payment. */
+    data class Recurring(val id: String?) : Page
 }
 
 /**
@@ -87,11 +109,14 @@ private val PageStackSaver: Saver<List<Page>, Any> = Saver(
         ArrayList(
             pages.map { page ->
                 when (page) {
-                    is Page.Transaction -> "tx|${page.id.orEmpty()}|${page.type}"
+                    is Page.Transaction ->
+                        "tx|${page.id.orEmpty()}|${page.type}|${page.recurringId.orEmpty()}|${page.recurringIndex}"
                     is Page.Account -> "acc|${page.id.orEmpty()}"
                     is Page.Category -> "cat|${page.id.orEmpty()}|${page.type}"
                     Page.Categories -> "cats"
                     Page.Settings -> "settings"
+                    Page.RecurringList -> "recurring"
+                    is Page.Recurring -> "rec|${page.id.orEmpty()}"
                 }
             },
         )
@@ -102,11 +127,18 @@ private val PageStackSaver: Saver<List<Page>, Any> = Saver(
             val parts = entry.split('|')
             val id = parts.getOrNull(1)?.ifEmpty { null }
             when (parts[0]) {
-                "tx" -> Page.Transaction(id, parts.getOrElse(2) { TransactionType.EXPENSE.storageValue })
+                "tx" -> Page.Transaction(
+                    id = id,
+                    type = parts.getOrElse(2) { TransactionType.EXPENSE.storageValue },
+                    recurringId = parts.getOrNull(3)?.ifEmpty { null },
+                    recurringIndex = parts.getOrNull(4)?.toIntOrNull() ?: -1,
+                )
                 "acc" -> Page.Account(id)
                 "cat" -> Page.Category(id, parts.getOrElse(2) { TransactionType.EXPENSE.storageValue })
                 "cats" -> Page.Categories
                 "settings" -> Page.Settings
+                "recurring" -> Page.RecurringList
+                "rec" -> Page.Recurring(id)
                 else -> null
             }
         }
@@ -121,6 +153,8 @@ class MainActivity : ComponentActivity() {
 
     private val accountsViewModel: AccountsViewModel by viewModels { AccountsViewModelFactory(repository) }
 
+    private val recurringViewModel: RecurringViewModel by viewModels { RecurringViewModelFactory(repository) }
+
     private val settingsViewModel: SettingsViewModel by viewModels {
         SettingsViewModelFactory(
             repository = repository,
@@ -130,16 +164,47 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    /** A recurring payment to enter the amount for, from the notification; consumed once shown. */
+    private var pendingEntry by mutableStateOf<RecurringEntry?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // After recreation the page stack already holds the editor, if it was opened.
+        if (savedInstanceState == null) pendingEntry = recurringEntry(intent)
         setContent {
             MoneyTimeTheme {
-                MoneyTimeApp(viewModel, accountsViewModel, settingsViewModel)
+                MoneyTimeApp(
+                    viewModel,
+                    accountsViewModel,
+                    settingsViewModel,
+                    recurringViewModel,
+                    pendingEntry = pendingEntry,
+                    onEntryShown = { pendingEntry = null },
+                )
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        recurringEntry(intent)?.let { pendingEntry = it }
+    }
+
+    private fun recurringEntry(intent: Intent): RecurringEntry? {
+        val id = intent.getStringExtra(EXTRA_RECURRING_ID) ?: return null
+        val index = intent.getIntExtra(EXTRA_RECURRING_INDEX, -1).takeIf { it >= 0 } ?: return null
+        return RecurringEntry(id, index)
+    }
+
+    companion object {
+        /** Set by the notification of a recurring payment without a fixed amount. */
+        const val EXTRA_RECURRING_ID = "recurring_id"
+        const val EXTRA_RECURRING_INDEX = "recurring_index"
+    }
 }
+
+private data class RecurringEntry(val id: String, val index: Int)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -147,6 +212,9 @@ private fun MoneyTimeApp(
     viewModel: MobileFinanceViewModel,
     accountsViewModel: AccountsViewModel,
     settingsViewModel: SettingsViewModel,
+    recurringViewModel: RecurringViewModel,
+    pendingEntry: RecurringEntry?,
+    onEntryShown: () -> Unit,
 ) {
     // Tabs plus a stack of pages above them. The tabs keep their scroll position because they are
     // never popped; a page covers them until it is closed.
@@ -165,6 +233,21 @@ private fun MoneyTimeApp(
 
     BackHandler(enabled = pages.isNotEmpty()) { close() }
 
+    // "Ввести сумму" in a notification: the record editor over the journal, so Back lands there.
+    LaunchedEffect(pendingEntry) {
+        val entry = pendingEntry ?: return@LaunchedEffect
+        tab = Tab.Journal
+        pages = listOf(
+            Page.Transaction(
+                id = null,
+                type = TransactionType.EXPENSE.storageValue,
+                recurringId = entry.id,
+                recurringIndex = entry.index,
+            ),
+        )
+        onEntryShown()
+    }
+
     // Back from a filtered journal drops the filter first, and from a category opened in the
     // statistics goes back there: the tabs are not on the page stack, so without this Back would
     // close the app.
@@ -182,6 +265,8 @@ private fun MoneyTimeApp(
                 viewModel = viewModel,
                 transactionId = page.id,
                 initialType = page.type,
+                fromRecurringId = page.recurringId,
+                fromRecurringIndex = page.recurringIndex,
                 onClose = ::close,
                 modifier = Modifier.fillMaxSize(),
             )
@@ -220,6 +305,26 @@ private fun MoneyTimeApp(
             SettingsScreen(
                 viewModel = settingsViewModel,
                 onOpenCategories = { open(Page.Categories) },
+                onOpenRecurring = { open(Page.RecurringList) },
+                onClose = ::close,
+                modifier = Modifier.fillMaxSize(),
+            )
+            return
+        }
+        Page.RecurringList -> {
+            RecurringListScreen(
+                viewModel = recurringViewModel,
+                onEdit = { id -> open(Page.Recurring(id)) },
+                onClose = ::close,
+                modifier = Modifier.fillMaxSize(),
+            )
+            return
+        }
+        is Page.Recurring -> {
+            RecurringEditorScreen(
+                viewModel = recurringViewModel,
+                financeViewModel = viewModel,
+                paymentId = page.id,
                 onClose = ::close,
                 modifier = Modifier.fillMaxSize(),
             )
@@ -291,12 +396,35 @@ private fun MoneyTimeApp(
             }
         },
     ) { innerPadding ->
+        val recurring by recurringViewModel.list.collectAsStateWithLifecycle()
         when (tab) {
             Tab.Journal -> JournalScreen(
                 viewModel = viewModel,
                 onEditTransaction = { id -> open(Page.Transaction(id, TransactionType.EXPENSE.storageValue)) },
                 onDeleteRequested = onDeleteRequested,
                 contentPadding = innerPadding,
+                hasDuePayments = recurring.due.isNotEmpty(),
+                duePayments = {
+                    if (recurring.due.isNotEmpty()) {
+                        DuePaymentsCard(
+                            due = recurring.due,
+                            today = recurring.today,
+                            onPay = recurringViewModel::pay,
+                            onEdit = { item ->
+                                open(
+                                    Page.Transaction(
+                                        id = null,
+                                        type = item.payment.type,
+                                        recurringId = item.payment.id,
+                                        recurringIndex = item.payment.nextIndex,
+                                    ),
+                                )
+                            },
+                            onSkip = recurringViewModel::skip,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp),
+                        )
+                    }
+                },
             )
             Tab.Accounts -> AccountsScreen(
                 viewModel = accountsViewModel,
