@@ -16,11 +16,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.DatePickerDialog
-import androidx.compose.material3.DateRangePicker
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -28,8 +25,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -51,10 +46,8 @@ import dev.depish.money_time.format.formatPeriod
 import dev.depish.money_time.icons.categoryIconFor
 import dev.depish.money_time.search.JournalFilter
 import dev.depish.money_time.search.JournalPeriod
-import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
-import java.time.ZoneOffset
 
 private val EXPENSE = TransactionType.EXPENSE.storageValue
 private val INCOME = TransactionType.INCOME.storageValue
@@ -166,7 +159,6 @@ private fun SearchField(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PeriodChip(period: JournalPeriod?, onSelect: (JournalPeriod?) -> Unit) {
     var pickingDates by remember { mutableStateOf(false) }
@@ -198,38 +190,7 @@ private fun PeriodChip(period: JournalPeriod?, onSelect: (JournalPeriod?) -> Uni
     }
 
     if (pickingDates) {
-        // The picker works in UTC midnights, whatever the device's time zone.
-        fun LocalDate.pickerMillis() = atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-        fun Long.pickerDate() = Instant.ofEpochMilli(this).atZone(ZoneOffset.UTC).toLocalDate()
-        val state = rememberDateRangePickerState(
-            initialSelectedStartDateMillis = period?.start?.pickerMillis(),
-            initialSelectedEndDateMillis = period?.endInclusive?.pickerMillis(),
-        )
-        DatePickerDialog(
-            onDismissRequest = { pickingDates = false },
-            confirmButton = {
-                TextButton(
-                    enabled = state.selectedStartDateMillis != null,
-                    onClick = {
-                        val start = state.selectedStartDateMillis?.pickerDate()
-                        if (start != null) {
-                            // One tapped day is a one-day period.
-                            val end = state.selectedEndDateMillis?.pickerDate() ?: start
-                            onSelect(JournalPeriod(start, end))
-                        }
-                        pickingDates = false
-                    },
-                ) { Text("Готово") }
-            },
-            dismissButton = { TextButton(onClick = { pickingDates = false }) { Text("Отмена") } },
-        ) {
-            DateRangePicker(
-                state = state,
-                title = { Text("Период", modifier = Modifier.padding(start = 24.dp, top = 16.dp)) },
-                showModeToggle = true,
-                modifier = Modifier.weight(1f),
-            )
-        }
+        PeriodPickerDialog(initial = period, onPicked = onSelect, onDismiss = { pickingDates = false })
     }
 }
 

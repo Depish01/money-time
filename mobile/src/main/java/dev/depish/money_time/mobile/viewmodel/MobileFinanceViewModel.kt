@@ -18,6 +18,13 @@ import java.time.YearMonth
 import java.time.ZoneId
 import dev.depish.money_time.search.JournalFilter
 import dev.depish.money_time.search.JournalPeriod
+import dev.depish.money_time.stats.StatEntry
+import dev.depish.money_time.stats.StatsPeriod
+import dev.depish.money_time.stats.StatsScale
+import dev.depish.money_time.stats.StatsSummary
+import dev.depish.money_time.stats.summarize
+import java.time.LocalDate
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
@@ -30,6 +37,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -86,16 +94,24 @@ data class MonthSummary(val expense: ConvertedTotal, val income: ConvertedTotal)
 }
 
 data class CategoryStat(
-    val categoryId: String,
+    /** Null for records without one (none are booked that way, but old data may hold them). */
+    val categoryId: String?,
     val name: String,
     val icon: String,
     val total: ConvertedTotal,
     val count: Int,
-    /** Share of the month's total for this type, 0f..1f. Drives the bar width. */
+    /** Share of the period's total for this type, 0f..1f. Drives the bar width. */
     val share: Float,
 )
 
-data class StatsUi(val total: ConvertedTotal, val rows: List<CategoryStat>)
+data class StatsUi(
+    val period: StatsPeriod,
+    val type: String,
+    val summary: StatsSummary,
+    val rows: List<CategoryStat>,
+    /** False until the database has answered, so the screen does not flash "no records". */
+    val loaded: Boolean = true,
+)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MobileFinanceViewModel(private val repository: FinanceRepository) : ViewModel() {
@@ -205,9 +221,9 @@ class MobileFinanceViewModel(private val repository: FinanceRepository) : ViewMo
         _filter.value = JournalFilter()
     }
 
-    /** From the statistics: the records behind one bar, i.e. one category in one month. */
-    fun showCategoryInJournal(categoryId: String, type: String, month: YearMonth) {
-        _filter.value = JournalFilter(type = type, categoryId = categoryId, period = JournalPeriod.month(month))
+    /** From the statistics: the records behind a category row or a chart bar. */
+    fun showInJournal(type: String, period: JournalPeriod, categoryId: String? = null) {
+        _filter.value = JournalFilter(type = type, categoryId = categoryId, period = period)
     }
 
     val monthSummary: StateFlow<MonthSummary> = currentMonthUpdates()
@@ -220,57 +236,72 @@ class MobileFinanceViewModel(private val repository: FinanceRepository) : ViewMo
         }
         .stateInWhileSubscribed(MonthSummary(ConvertedTotal.ZERO, ConvertedTotal.ZERO))
 
-    private val _selectedMonth = MutableStateFlow(YearMonth.now())
-    val selectedMonth: StateFlow<YearMonth> = _selectedMonth.asStateFlow()
-
+    private val _statsPeriod = MutableStateFlow(StatsPeriod.current(StatsScale.MONTH, LocalDate.now()))
     private val _statsType = MutableStateFlow(EXPENSE)
-    val statsType: StateFlow<String> = _statsType.asStateFlow()
 
-    val stats: StateFlow<StatsUi> = combine(_selectedMonth, _statsType) { month, type -> month to type }
-        .flatMapLatest { (month, type) ->
-            val (from, until) = month.bounds()
-            combine(
-                repository.categoryTotals(type, from, until),
-                repository.categoriesIncludingArchived,
-                repository.converter,
-            ) { totals, categories, converter ->
-                val categoriesById = categories.associateBy { it.id }
-                // SQL splits each category by currency; one bar per category is what the screen shows.
-                val perCategory = totals.groupBy { it.categoryId }.map { (categoryId, rows) ->
-                    Triple(
-                        categoryId,
-                        converter.total(rows.map { CurrencyAmount(it.currency, it.total) }),
-                        rows.sumOf { it.count },
-                    )
-                }
-                val total = perCategory.fold(ConvertedTotal.ZERO) { sum, (_, categoryTotal, _) -> sum + categoryTotal }
-                StatsUi(
-                    total = total,
-                    rows = perCategory
-                        .sortedByDescending { (_, categoryTotal, _) -> categoryTotal.baseMinor }
-                        .map { (categoryId, categoryTotal, count) ->
-                            val category = categoriesById[categoryId]
-                            CategoryStat(
-                                categoryId = categoryId,
-                                name = category?.name ?: "Без категории",
-                                icon = category?.icon.orEmpty(),
-                                total = categoryTotal,
-                                count = count,
-                                share = if (total.baseMinor > 0L) {
-                                    (categoryTotal.baseMinor.toDouble() / total.baseMinor).toFloat()
-                                } else {
-                                    0f
-                                },
-                            )
-                        },
+    /**
+     * Computed from the records themselves rather than SQL sums: the chart needs a total per day or
+     * month, the comparison another range, and each of them converted from several currencies.
+     * Off the main thread, since it walks the whole history.
+     */
+    val stats: StateFlow<StatsUi> = combine(
+        combine(_statsPeriod, _statsType, ::Pair),
+        repository.allTransactions,
+        repository.accountsIncludingArchived,
+        repository.categoriesIncludingArchived,
+        repository.converter,
+    ) { (period, type), transactions, accounts, categories, converter ->
+        val currencyByAccount = accounts.associate { it.id to it.currency }
+        val entries = transactions
+            .filter { it.type == type }
+            .map {
+                StatEntry(
+                    timestamp = it.timestamp,
+                    categoryId = it.categoryId,
+                    // A record can arrive before its account; it was in the base currency then.
+                    currency = currencyByAccount[it.accountId] ?: Currencies.BASE,
+                    amountMinor = it.amountMinor,
                 )
             }
-        }
-        .stateInWhileSubscribed(StatsUi(ConvertedTotal.ZERO, emptyList()))
+        val summary = summarize(entries, period, converter, LocalDate.now())
+        val categoriesById = categories.associateBy { it.id }
+        val total = summary.total.baseMinor
+        StatsUi(
+            period = period,
+            type = type,
+            summary = summary,
+            rows = summary.categories.map { sum ->
+                val category = sum.categoryId?.let(categoriesById::get)
+                CategoryStat(
+                    categoryId = sum.categoryId,
+                    name = category?.name ?: "Без категории",
+                    icon = category?.icon.orEmpty(),
+                    total = sum.total,
+                    count = sum.count,
+                    share = if (total > 0L) (sum.total.baseMinor.toDouble() / total).toFloat() else 0f,
+                )
+            },
+        )
+    }
+        .flowOn(Dispatchers.Default)
+        .stateInWhileSubscribed(
+            StatsUi(
+                period = _statsPeriod.value,
+                type = EXPENSE,
+                summary = summarize(emptyList(), _statsPeriod.value, CurrencyConverter.EMPTY, LocalDate.now()),
+                rows = emptyList(),
+                loaded = false,
+            ),
+        )
 
-    fun showMonth(month: YearMonth) {
-        // Nothing has been booked in the future, so the picker stops at the current month.
-        if (!month.isAfter(YearMonth.now())) _selectedMonth.value = month
+    /** Switches between week, month and year, landing on the one with today in it. */
+    fun showStatsScale(scale: StatsScale) {
+        if (scale != _statsPeriod.value.scale) _statsPeriod.value = StatsPeriod.current(scale, LocalDate.now())
+    }
+
+    fun showStatsPeriod(period: StatsPeriod) {
+        // Nothing has been booked in the future, so stepping forward stops at today.
+        if (!period.range.start.isAfter(LocalDate.now())) _statsPeriod.value = period
     }
 
     fun showStatsType(type: String) {

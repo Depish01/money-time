@@ -1,6 +1,8 @@
 package dev.depish.money_time.format
 
 import dev.depish.money_time.search.JournalPeriod
+import dev.depish.money_time.stats.BucketUnit
+import dev.depish.money_time.stats.StatsScale
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
@@ -79,6 +81,26 @@ fun formatPeriod(period: JournalPeriod, today: LocalDate = LocalDate.now()): Str
         else -> "${day(period.start)} – ${day(period.endInclusive)}"
     }
 }
+
+/** Under a chart bar: "пн" for a week, "17" for a month, "ноя" for a year. */
+fun formatBarLabel(bar: JournalPeriod, unit: BucketUnit, scale: StatsScale): String = when {
+    unit == BucketUnit.MONTH -> AXIS_MONTHS[bar.start.monthValue - 1]
+    scale == StatsScale.WEEK -> WEEKDAYS[bar.start.dayOfWeek.value - 1]
+    else -> bar.start.dayOfMonth.toString()
+}
+
+/** Above the chart for the tapped bar: "пн, 17 нояб.", or the month: "Ноябрь 2026". */
+fun formatBarTitle(bar: JournalPeriod, today: LocalDate = LocalDate.now()): String =
+    if (bar.start == bar.endInclusive) {
+        "${WEEKDAYS[bar.start.dayOfWeek.value - 1]}, ${formatPeriod(bar, today)}"
+    } else {
+        formatPeriod(bar, today)
+    }
+
+private val WEEKDAYS = listOf("пн", "вт", "ср", "чт", "пт", "сб", "вс")
+
+/** Nominative and three letters, short enough to fit twelve under a phone-wide chart. */
+private val AXIS_MONTHS = listOf("янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек")
 
 /** "1 запись", "3 записи", "11 записей", "21 запись". */
 fun formatRecordCount(count: Int): String {
