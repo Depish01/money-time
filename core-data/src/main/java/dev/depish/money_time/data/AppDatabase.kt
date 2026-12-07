@@ -14,8 +14,12 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         AccountEntity::class,
         dev.depish.money_time.rates.ExchangeRateEntity::class,
         dev.depish.money_time.recurring.RecurringPaymentEntity::class,
+        dev.depish.money_time.bank.BankRuleEntity::class,
+        dev.depish.money_time.bank.CapturedNotificationEntity::class,
+        dev.depish.money_time.bank.BankDraftEntity::class,
+        dev.depish.money_time.bank.CardAccountEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -24,6 +28,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun accountDao(): AccountDao
     abstract fun exchangeRateDao(): dev.depish.money_time.rates.ExchangeRateDao
     abstract fun recurringPaymentDao(): dev.depish.money_time.recurring.RecurringPaymentDao
+    abstract fun bankDao(): dev.depish.money_time.bank.BankDao
 
     companion object {
         /** v2 adds the columns the phone/watch sync needs: tombstones, edit time, dial order. */
@@ -176,6 +181,36 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** v7 adds reading bank notifications: rules, recent notifications, drafts, card bindings. Phone-only, nothing to migrate. */
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE bank_rules (" +
+                        "id TEXT NOT NULL, packageName TEXT NOT NULL, appLabel TEXT NOT NULL, " +
+                        "amountAnchor TEXT NOT NULL, amountLabel TEXT NOT NULL, cardSource TEXT NOT NULL, " +
+                        "cardLabel TEXT NOT NULL, signMode TEXT NOT NULL, requiredWords TEXT NOT NULL, " +
+                        "sampleTitle TEXT NOT NULL, sampleBody TEXT NOT NULL, enabled INTEGER NOT NULL, " +
+                        "createdAt INTEGER NOT NULL, PRIMARY KEY(id))",
+                )
+                db.execSQL(
+                    "CREATE TABLE bank_captured (" +
+                        "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, packageName TEXT NOT NULL, " +
+                        "appLabel TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, postedAt INTEGER NOT NULL, " +
+                        "hidden INTEGER NOT NULL)",
+                )
+                db.execSQL(
+                    "CREATE TABLE bank_drafts (" +
+                        "id TEXT NOT NULL, packageName TEXT NOT NULL, amountMinor INTEGER NOT NULL, " +
+                        "currency TEXT, type TEXT NOT NULL, cardKey TEXT, merchant TEXT, " +
+                        "postedAt INTEGER NOT NULL, textHash INTEGER NOT NULL, status TEXT NOT NULL, " +
+                        "duplicateOfId TEXT, PRIMARY KEY(id))",
+                )
+                db.execSQL(
+                    "CREATE TABLE card_accounts (cardKey TEXT NOT NULL, accountId TEXT NOT NULL, PRIMARY KEY(cardKey))",
+                )
+            }
+        }
+
         @Volatile
         private var instance: AppDatabase? = null
 
@@ -185,7 +220,7 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "money_time.db",
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                     .build().also { instance = it }
             }
     }

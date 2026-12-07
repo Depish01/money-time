@@ -51,6 +51,7 @@ import dev.depish.money_time.format.parseAmountMinor
 import dev.depish.money_time.mobile.components.AccountPicker
 import dev.depish.money_time.mobile.components.AmountField
 import dev.depish.money_time.mobile.components.CategoryChips
+import dev.depish.money_time.mobile.viewmodel.EditorPrefill
 import dev.depish.money_time.mobile.viewmodel.MobileFinanceViewModel
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -83,6 +84,12 @@ fun TransactionEditorScreen(
      */
     fromRecurringId: String? = null,
     fromRecurringIndex: Int = -1,
+    /**
+     * A new record from a bank notification: [prefill] supplies what the bank said, and
+     * [onSavedOnAccount] learns the account it was saved on, which becomes the card's.
+     */
+    prefill: (suspend () -> EditorPrefill?)? = null,
+    onSavedOnAccount: ((accountId: String) -> Unit)? = null,
 ) {
     val expenseCategories by viewModel.expenseCategories.collectAsStateWithLifecycle()
     val incomeCategories by viewModel.incomeCategories.collectAsStateWithLifecycle()
@@ -142,6 +149,19 @@ fun TransactionEditorScreen(
         if (due != LocalDate.now()) {
             timestamp = due.atTime(LocalTime.NOON).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
         }
+    }
+
+    // Once per opening, not per lambda instance: the caller builds a new one on every recomposition,
+    // and re-running it would overwrite what the user has typed since.
+    LaunchedEffect(Unit) {
+        if (transactionId != null || prefill == null) return@LaunchedEffect
+        val values = prefill() ?: return@LaunchedEffect
+        type = values.type
+        values.amountMinor?.let { amountText = formatAmountInput(it) }
+        categoryId = values.categoryId
+        values.accountId?.let { accountId = it }
+        timestamp = values.timestamp
+        note = values.note.orEmpty()
     }
 
     // A new record starts on the default account as soon as it is known.
@@ -376,6 +396,7 @@ fun TransactionEditorScreen(
                                 if (fromRecurringId != null) {
                                     viewModel.markRecurringBooked(fromRecurringId, fromRecurringIndex)
                                 }
+                                onSavedOnAccount?.invoke(from.id)
                                 onClose()
                             },
                         )

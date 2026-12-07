@@ -14,6 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.CurrencyExchange
 import androidx.compose.material.icons.filled.Refresh
@@ -60,6 +61,7 @@ fun SettingsScreen(
     viewModel: SettingsViewModel,
     onOpenCategories: () -> Unit,
     onOpenRecurring: () -> Unit,
+    onOpenBank: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -127,6 +129,13 @@ fun SettingsScreen(
                 description = "Аренда, подписки, зарплата: напоминание в день платежа",
                 enabled = true,
                 onClick = onOpenRecurring,
+            )
+            SettingsItem(
+                icon = Icons.Filled.NotificationsActive,
+                title = "Уведомления банков",
+                description = "Черновики записей из уведомлений об оплате картой",
+                enabled = true,
+                onClick = onOpenBank,
             )
 
             SectionHeader("Часы")

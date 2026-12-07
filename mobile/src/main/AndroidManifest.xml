@@ -28,6 +28,21 @@
         <receiver
             android:name=".recurring.RecurringActionReceiver"
             android:exported="false" />
+
+        <!-- Reads bank notifications once the user grants notification access in the system settings. -->
+        <service
+            android:name=".bank.BankNotificationListener"
+            android:exported="false"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <receiver
+            android:name=".bank.DraftActionReceiver"
+            android:exported="false" />
     </application>
 
 </manifest>

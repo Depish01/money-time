@@ -45,18 +45,24 @@ import dev.depish.money_time.data.TransactionEntity
 import dev.depish.money_time.data.TransactionType
 import dev.depish.money_time.mobile.screens.AccountEditorScreen
 import dev.depish.money_time.mobile.screens.AccountsScreen
+import dev.depish.money_time.mobile.screens.BankDraftsCard
+import dev.depish.money_time.mobile.screens.BankSettingsScreen
+import dev.depish.money_time.mobile.screens.CapturedPickerScreen
 import dev.depish.money_time.mobile.screens.CategoriesSettingsScreen
 import dev.depish.money_time.mobile.screens.CategoryEditorScreen
 import dev.depish.money_time.mobile.screens.DuePaymentsCard
 import dev.depish.money_time.mobile.screens.JournalScreen
 import dev.depish.money_time.mobile.screens.RecurringEditorScreen
 import dev.depish.money_time.mobile.screens.RecurringListScreen
+import dev.depish.money_time.mobile.screens.RuleEditorScreen
 import dev.depish.money_time.mobile.screens.SettingsScreen
 import dev.depish.money_time.mobile.screens.StatsScreen
 import dev.depish.money_time.mobile.screens.TransactionEditorScreen
 import dev.depish.money_time.mobile.theme.MoneyTimeTheme
 import dev.depish.money_time.mobile.viewmodel.AccountsViewModel
 import dev.depish.money_time.mobile.viewmodel.AccountsViewModelFactory
+import dev.depish.money_time.mobile.viewmodel.BankViewModel
+import dev.depish.money_time.mobile.viewmodel.BankViewModelFactory
 import dev.depish.money_time.mobile.viewmodel.MobileFinanceViewModel
 import dev.depish.money_time.mobile.viewmodel.MobileFinanceViewModelFactory
 import dev.depish.money_time.mobile.viewmodel.RecurringViewModel
@@ -82,6 +88,8 @@ private sealed interface Page {
         val type: String,
         val recurringId: String? = null,
         val recurringIndex: Int = -1,
+        /** A new record booking this draft from a bank notification. */
+        val draftId: String? = null,
     ) : Page
 
     data class Account(val id: String?) : Page
@@ -97,6 +105,13 @@ private sealed interface Page {
 
     /** Null [id] creates a new recurring payment. */
     data class Recurring(val id: String?) : Page
+
+    data object BankSettings : Page
+
+    data object BankCaptured : Page
+
+    /** Edits rule [ruleId], or builds a new one from captured notification [capturedId]. */
+    data class BankRule(val ruleId: String?, val capturedId: Long?) : Page
 }
 
 /**
@@ -110,13 +125,17 @@ private val PageStackSaver: Saver<List<Page>, Any> = Saver(
             pages.map { page ->
                 when (page) {
                     is Page.Transaction ->
-                        "tx|${page.id.orEmpty()}|${page.type}|${page.recurringId.orEmpty()}|${page.recurringIndex}"
+                        "tx|${page.id.orEmpty()}|${page.type}|${page.recurringId.orEmpty()}|${page.recurringIndex}|" +
+                            page.draftId.orEmpty()
                     is Page.Account -> "acc|${page.id.orEmpty()}"
                     is Page.Category -> "cat|${page.id.orEmpty()}|${page.type}"
                     Page.Categories -> "cats"
                     Page.Settings -> "settings"
                     Page.RecurringList -> "recurring"
                     is Page.Recurring -> "rec|${page.id.orEmpty()}"
+                    Page.BankSettings -> "bank"
+                    Page.BankCaptured -> "captured"
+                    is Page.BankRule -> "rule|${page.ruleId.orEmpty()}|${page.capturedId ?: ""}"
                 }
             },
         )
@@ -132,6 +151,7 @@ private val PageStackSaver: Saver<List<Page>, Any> = Saver(
                     type = parts.getOrElse(2) { TransactionType.EXPENSE.storageValue },
                     recurringId = parts.getOrNull(3)?.ifEmpty { null },
                     recurringIndex = parts.getOrNull(4)?.toIntOrNull() ?: -1,
+                    draftId = parts.getOrNull(5)?.ifEmpty { null },
                 )
                 "acc" -> Page.Account(id)
                 "cat" -> Page.Category(id, parts.getOrElse(2) { TransactionType.EXPENSE.storageValue })
@@ -139,6 +159,9 @@ private val PageStackSaver: Saver<List<Page>, Any> = Saver(
                 "settings" -> Page.Settings
                 "recurring" -> Page.RecurringList
                 "rec" -> Page.Recurring(id)
+                "bank" -> Page.BankSettings
+                "captured" -> Page.BankCaptured
+                "rule" -> Page.BankRule(id, parts.getOrNull(2)?.toLongOrNull())
                 else -> null
             }
         }
@@ -164,14 +187,18 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    /** A recurring payment to enter the amount for, from the notification; consumed once shown. */
-    private var pendingEntry by mutableStateOf<RecurringEntry?>(null)
+    private val bankViewModel: BankViewModel by viewModels {
+        BankViewModelFactory(MoneyTimeGraph.bankRepository(application), repository)
+    }
+
+    /** The editor a notification asked for; consumed once shown. */
+    private var pendingPage by mutableStateOf<Page?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         // After recreation the page stack already holds the editor, if it was opened.
-        if (savedInstanceState == null) pendingEntry = recurringEntry(intent)
+        if (savedInstanceState == null) pendingPage = pageFor(intent)
         setContent {
             MoneyTimeTheme {
                 MoneyTimeApp(
@@ -179,8 +206,9 @@ class MainActivity : ComponentActivity() {
                     accountsViewModel,
                     settingsViewModel,
                     recurringViewModel,
-                    pendingEntry = pendingEntry,
-                    onEntryShown = { pendingEntry = null },
+                    bankViewModel,
+                    pendingPage = pendingPage,
+                    onPendingShown = { pendingPage = null },
                 )
             }
         }
@@ -188,23 +216,26 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        recurringEntry(intent)?.let { pendingEntry = it }
+        pageFor(intent)?.let { pendingPage = it }
     }
 
-    private fun recurringEntry(intent: Intent): RecurringEntry? {
+    private fun pageFor(intent: Intent): Page? {
+        val expense = TransactionType.EXPENSE.storageValue
+        intent.getStringExtra(EXTRA_DRAFT_ID)?.let { return Page.Transaction(null, expense, draftId = it) }
         val id = intent.getStringExtra(EXTRA_RECURRING_ID) ?: return null
         val index = intent.getIntExtra(EXTRA_RECURRING_INDEX, -1).takeIf { it >= 0 } ?: return null
-        return RecurringEntry(id, index)
+        return Page.Transaction(null, expense, recurringId = id, recurringIndex = index)
     }
 
     companion object {
         /** Set by the notification of a recurring payment without a fixed amount. */
         const val EXTRA_RECURRING_ID = "recurring_id"
         const val EXTRA_RECURRING_INDEX = "recurring_index"
+
+        /** Set by the notification of a draft read from a bank notification. */
+        const val EXTRA_DRAFT_ID = "draft_id"
     }
 }
-
-private data class RecurringEntry(val id: String, val index: Int)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -213,8 +244,9 @@ private fun MoneyTimeApp(
     accountsViewModel: AccountsViewModel,
     settingsViewModel: SettingsViewModel,
     recurringViewModel: RecurringViewModel,
-    pendingEntry: RecurringEntry?,
-    onEntryShown: () -> Unit,
+    bankViewModel: BankViewModel,
+    pendingPage: Page?,
+    onPendingShown: () -> Unit,
 ) {
     // Tabs plus a stack of pages above them. The tabs keep their scroll position because they are
     // never popped; a page covers them until it is closed.
@@ -233,19 +265,13 @@ private fun MoneyTimeApp(
 
     BackHandler(enabled = pages.isNotEmpty()) { close() }
 
-    // "Ввести сумму" in a notification: the record editor over the journal, so Back lands there.
-    LaunchedEffect(pendingEntry) {
-        val entry = pendingEntry ?: return@LaunchedEffect
+    // "Ввести сумму" or a bank draft in a notification: the record editor over the journal, so Back
+    // lands there.
+    LaunchedEffect(pendingPage) {
+        val page = pendingPage ?: return@LaunchedEffect
         tab = Tab.Journal
-        pages = listOf(
-            Page.Transaction(
-                id = null,
-                type = TransactionType.EXPENSE.storageValue,
-                recurringId = entry.id,
-                recurringIndex = entry.index,
-            ),
-        )
-        onEntryShown()
+        pages = listOf(page)
+        onPendingShown()
     }
 
     // Back from a filtered journal drops the filter first, and from a category opened in the
@@ -267,6 +293,8 @@ private fun MoneyTimeApp(
                 initialType = page.type,
                 fromRecurringId = page.recurringId,
                 fromRecurringIndex = page.recurringIndex,
+                prefill = page.draftId?.let { draftId -> { bankViewModel.prefillFor(draftId) } },
+                onSavedOnAccount = page.draftId?.let { draftId -> { accountId -> bankViewModel.markBooked(draftId, accountId) } },
                 onClose = ::close,
                 modifier = Modifier.fillMaxSize(),
             )
@@ -306,6 +334,39 @@ private fun MoneyTimeApp(
                 viewModel = settingsViewModel,
                 onOpenCategories = { open(Page.Categories) },
                 onOpenRecurring = { open(Page.RecurringList) },
+                onOpenBank = { open(Page.BankSettings) },
+                onClose = ::close,
+                modifier = Modifier.fillMaxSize(),
+            )
+            return
+        }
+        Page.BankSettings -> {
+            val accounts by viewModel.accounts.collectAsStateWithLifecycle()
+            BankSettingsScreen(
+                viewModel = bankViewModel,
+                accounts = accounts,
+                onAddRule = { open(Page.BankCaptured) },
+                onEditRule = { id -> open(Page.BankRule(ruleId = id, capturedId = null)) },
+                onClose = ::close,
+                modifier = Modifier.fillMaxSize(),
+            )
+            return
+        }
+        Page.BankCaptured -> {
+            CapturedPickerScreen(
+                viewModel = bankViewModel,
+                // The picker gives way to the editor: saving returns straight to the settings.
+                onPick = { id -> pages = pages.dropLast(1) + Page.BankRule(ruleId = null, capturedId = id) },
+                onClose = ::close,
+                modifier = Modifier.fillMaxSize(),
+            )
+            return
+        }
+        is Page.BankRule -> {
+            RuleEditorScreen(
+                viewModel = bankViewModel,
+                ruleId = page.ruleId,
+                capturedId = page.capturedId,
                 onClose = ::close,
                 modifier = Modifier.fillMaxSize(),
             )
@@ -397,14 +458,25 @@ private fun MoneyTimeApp(
         },
     ) { innerPadding ->
         val recurring by recurringViewModel.list.collectAsStateWithLifecycle()
+        val drafts by bankViewModel.drafts.collectAsStateWithLifecycle()
         when (tab) {
             Tab.Journal -> JournalScreen(
                 viewModel = viewModel,
                 onEditTransaction = { id -> open(Page.Transaction(id, TransactionType.EXPENSE.storageValue)) },
                 onDeleteRequested = onDeleteRequested,
                 contentPadding = innerPadding,
-                hasDuePayments = recurring.due.isNotEmpty(),
+                hasDuePayments = recurring.due.isNotEmpty() || drafts.isNotEmpty(),
                 duePayments = {
+                    if (drafts.isNotEmpty()) {
+                        BankDraftsCard(
+                            drafts = drafts,
+                            onBook = { item ->
+                                open(Page.Transaction(id = null, type = item.draft.type, draftId = item.draft.id))
+                            },
+                            onDismiss = { item -> bankViewModel.dismiss(item.draft.id) },
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp),
+                        )
+                    }
                     if (recurring.due.isNotEmpty()) {
                         DuePaymentsCard(
                             due = recurring.due,

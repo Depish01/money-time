@@ -76,6 +76,14 @@ class FinanceRepository(
 
     suspend fun findTransaction(id: String): TransactionEntity? = transactionDao.findById(id)
 
+    suspend fun findSimilarTransaction(type: String, amountMinor: Long, from: Long, to: Long): TransactionEntity? =
+        transactionDao.findSimilar(type, amountMinor, from, to)
+
+    suspend fun categoryForNote(type: String, note: String): String? = transactionDao.categoryForNote(type, note)
+
+    suspend fun frequentCategoryIds(type: String, since: Long, limit: Int): List<String> =
+        transactionDao.frequentCategories(type, since, limit)
+
     /**
      * [timestamp] is when the money moved and [updatedAt] is when the record was last touched: the
      * phone can book an expense for yesterday, and that must not make the row look stale to the sync.

@@ -43,6 +43,18 @@ object MoneyTimeGraph {
         }
 
     @Volatile
+    private var bankRepository: dev.depish.money_time.bank.BankNotificationRepository? = null
+
+    /** Phone only: reading bank notifications. */
+    fun bankRepository(context: Context): dev.depish.money_time.bank.BankNotificationRepository =
+        bankRepository ?: synchronized(this) {
+            bankRepository ?: dev.depish.money_time.bank.BankNotificationRepository(
+                AppDatabase.getInstance(context.applicationContext).bankDao(),
+                repository(context),
+            ).also { bankRepository = it }
+        }
+
+    @Volatile
     private var rateUpdater: ExchangeRateUpdater? = null
 
     /** Phone only; the watch receives rates through the sync. */

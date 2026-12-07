@@ -61,6 +61,27 @@ interface TransactionDao {
     )
     fun observeLastCategoryId(type: String): Flow<String?>
 
+    /** The newest live record of [type] and [amountMinor] between [from] and [to]: a likely duplicate. */
+    @Query(
+        "SELECT * FROM transactions WHERE deleted = 0 AND type = :type AND amountMinor = :amountMinor " +
+            "AND timestamp BETWEEN :from AND :to ORDER BY timestamp DESC LIMIT 1",
+    )
+    suspend fun findSimilar(type: String, amountMinor: Long, from: Long, to: Long): TransactionEntity?
+
+    /** The category last used for records with this note, e.g. a shop's name. */
+    @Query(
+        "SELECT categoryId FROM transactions WHERE deleted = 0 AND type = :type AND note = :note COLLATE NOCASE " +
+            "AND categoryId IS NOT NULL ORDER BY timestamp DESC LIMIT 1",
+    )
+    suspend fun categoryForNote(type: String, note: String): String?
+
+    /** The most used categories of [type] since [since], most used first. */
+    @Query(
+        "SELECT categoryId FROM transactions WHERE deleted = 0 AND type = :type AND categoryId IS NOT NULL " +
+            "AND timestamp >= :since GROUP BY categoryId ORDER BY COUNT(*) DESC LIMIT :limit",
+    )
+    suspend fun frequentCategories(type: String, since: Long, limit: Int): List<String>
+
     @Query("SELECT * FROM transactions WHERE id = :id")
     suspend fun findById(id: String): TransactionEntity?
 

@@ -2,6 +2,7 @@ package dev.depish.money_time.mobile
 
 import android.app.Application
 import dev.depish.money_time.data.MoneyTimeGraph
+import dev.depish.money_time.mobile.bank.DraftNotifier
 import dev.depish.money_time.mobile.recurring.RecurringReminders
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,6 +28,12 @@ class MoneyTimeMobileApplication : Application() {
         applicationScope.launch {
             RecurringReminders.notifyDue(this@MoneyTimeMobileApplication)
             RecurringReminders.scheduleNext(this@MoneyTimeMobileApplication)
+        }
+        // Likewise a draft from a bank notification, booked or dismissed in the journal.
+        applicationScope.launch {
+            MoneyTimeGraph.bankRepository(this@MoneyTimeMobileApplication).pendingDrafts.collect { drafts ->
+                DraftNotifier.dismissSettled(this@MoneyTimeMobileApplication, drafts.map { it.id }.toSet())
+            }
         }
         // A payment settled or deleted in the app takes its notification with it.
         applicationScope.launch {
