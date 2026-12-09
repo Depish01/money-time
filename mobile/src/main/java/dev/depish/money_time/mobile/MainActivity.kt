@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -47,6 +48,7 @@ import dev.depish.money_time.mobile.screens.AccountEditorScreen
 import dev.depish.money_time.mobile.screens.AccountsScreen
 import dev.depish.money_time.mobile.screens.BankDraftsCard
 import dev.depish.money_time.mobile.screens.BankSettingsScreen
+import dev.depish.money_time.mobile.screens.CalendarScreen
 import dev.depish.money_time.mobile.screens.CapturedPickerScreen
 import dev.depish.money_time.mobile.screens.CategoriesSettingsScreen
 import dev.depish.money_time.mobile.screens.CategoryEditorScreen
@@ -74,6 +76,7 @@ import kotlinx.coroutines.launch
 private enum class Tab(val label: String) {
     Journal("Журнал"),
     Accounts("Счета"),
+    Calendar("Календарь"),
     Stats("Статистика"),
 }
 
@@ -274,15 +277,15 @@ private fun MoneyTimeApp(
         onPendingShown()
     }
 
-    // Back from a filtered journal drops the filter first, and from a category opened in the
-    // statistics goes back there: the tabs are not on the page stack, so without this Back would
-    // close the app.
-    var journalOpenedFromStats by rememberSaveable { mutableStateOf(false) }
+    // Back from a filtered journal drops the filter first, and from a day opened in the calendar
+    // or a category in the statistics goes back there: the tabs are not on the page stack, so
+    // without this Back would close the app.
+    var journalReturnTab by rememberSaveable { mutableStateOf<String?>(null) }
     val filterActive = viewModel.filter.collectAsStateWithLifecycle().value.isActive
     BackHandler(enabled = pages.isEmpty() && tab == Tab.Journal && filterActive) {
         viewModel.clearFilter()
-        if (journalOpenedFromStats) tab = Tab.Stats
-        journalOpenedFromStats = false
+        journalReturnTab?.let { label -> tab = Tab.entries.first { it.label == label } }
+        journalReturnTab = null
     }
 
     when (val page = pages.lastOrNull()) {
@@ -437,7 +440,7 @@ private fun MoneyTimeApp(
                     selected = tab == Tab.Journal,
                     onClick = {
                         tab = Tab.Journal
-                        journalOpenedFromStats = false
+                        journalReturnTab = null
                     },
                     icon = { Icon(Icons.AutoMirrored.Filled.List, contentDescription = null) },
                     label = { Text(Tab.Journal.label) },
@@ -447,6 +450,12 @@ private fun MoneyTimeApp(
                     onClick = { tab = Tab.Accounts },
                     icon = { Icon(Icons.Filled.AccountBalanceWallet, contentDescription = null) },
                     label = { Text(Tab.Accounts.label) },
+                )
+                NavigationBarItem(
+                    selected = tab == Tab.Calendar,
+                    onClick = { tab = Tab.Calendar },
+                    icon = { Icon(Icons.Filled.DateRange, contentDescription = null) },
+                    label = { Text(Tab.Calendar.label) },
                 )
                 NavigationBarItem(
                     selected = tab == Tab.Stats,
@@ -505,11 +514,19 @@ private fun MoneyTimeApp(
                 onTransfer = { open(Page.Transaction(id = null, type = TransactionType.TRANSFER.storageValue)) },
                 contentPadding = innerPadding,
             )
+            Tab.Calendar -> CalendarScreen(
+                viewModel = viewModel,
+                onShowInJournal = {
+                    tab = Tab.Journal
+                    journalReturnTab = Tab.Calendar.label
+                },
+                contentPadding = innerPadding,
+            )
             Tab.Stats -> StatsScreen(
                 viewModel = viewModel,
                 onShowInJournal = {
                     tab = Tab.Journal
-                    journalOpenedFromStats = true
+                    journalReturnTab = Tab.Stats.label
                 },
                 contentPadding = innerPadding,
             )

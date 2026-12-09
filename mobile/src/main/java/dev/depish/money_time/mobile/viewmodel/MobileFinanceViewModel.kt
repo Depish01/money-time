@@ -13,9 +13,11 @@ import dev.depish.money_time.format.Currencies
 import dev.depish.money_time.format.formatDayLabel
 import dev.depish.money_time.rates.CurrencyAmount
 import dev.depish.money_time.rates.CurrencyConverter
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.YearMonth
 import java.time.ZoneId
+import java.time.temporal.TemporalAdjusters
 import dev.depish.money_time.search.JournalFilter
 import dev.depish.money_time.search.JournalPeriod
 import dev.depish.money_time.stats.StatEntry
@@ -103,6 +105,27 @@ data class CategoryStat(
     /** Share of the period's total for this type, 0f..1f. Drives the bar width. */
     val share: Float,
 )
+
+data class CalendarDay(
+    val date: LocalDate,
+    val expense: ConvertedTotal,
+    val income: ConvertedTotal,
+)
+
+data class CalendarUi(
+    val month: YearMonth,
+    /**
+     * Every day of the on-screen grid: the month itself plus the days of the adjacent months that
+     * complete its first and last week.
+     */
+    val days: List<CalendarDay>,
+    val expenseTotal: ConvertedTotal,
+    val incomeTotal: ConvertedTotal,
+) {
+    /** Currencies left out of the totals for lack of a rate. */
+    val missingCurrencies: Set<String>
+        get() = days.flatMap { it.expense.missingCurrencies + it.income.missingCurrencies }.toSet()
+}
 
 data class StatsUi(
     val period: StatsPeriod,
@@ -306,6 +329,74 @@ class MobileFinanceViewModel(private val repository: FinanceRepository) : ViewMo
 
     fun showStatsType(type: String) {
         _statsType.value = type
+    }
+
+    // --- financial calendar ---
+
+    private val _calendarMonth = MutableStateFlow(YearMonth.now())
+
+    /** Stepping forward stops at the current month: nothing has been booked in the future. */
+    fun shiftCalendarMonth(steps: Int) {
+        val shifted = _calendarMonth.value.plusMonths(steps.toLong())
+        if (!shifted.atDay(1).isAfter(LocalDate.now())) _calendarMonth.value = shifted
+    }
+
+    /**
+     * One expense and one income total per day of [calendarMonth], both converted into the base
+     * currency. [summarize] walks the whole history, so this runs off the main thread; it reads
+     * the same rows the statistics do, at today's rates like every other total.
+     */
+    val calendar: StateFlow<CalendarUi> = combine(
+        _calendarMonth,
+        repository.allTransactions,
+        repository.accountsIncludingArchived,
+        repository.converter,
+    ) { month, transactions, accounts, converter ->
+        // Weeks start on Monday, so the grid reaches into the adjacent months and the summary
+        // has to cover it; a month grid is at most 42 days, inside the daily-bucket limit.
+        val gridStart = month.atDay(1).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        val gridEnd = month.atEndOfMonth().with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY))
+        val period = StatsPeriod.custom(gridStart, gridEnd)
+        val currencyByAccount = accounts.associate { it.id to it.currency }
+        fun entries(type: String) = transactions
+            .filter { it.type == type }
+            .map {
+                StatEntry(
+                    timestamp = it.timestamp,
+                    categoryId = it.categoryId,
+                    // A record can arrive before its account; it was in the base currency then.
+                    currency = currencyByAccount[it.accountId] ?: Currencies.BASE,
+                    amountMinor = it.amountMinor,
+                )
+            }
+        val today = LocalDate.now()
+        val expense = summarize(entries(EXPENSE), period, converter, today)
+        val income = summarize(entries(INCOME), period, converter, today)
+        val days = expense.bars.zip(income.bars) { bar, incomeBar ->
+            CalendarDay(bar.range.start, bar.total, incomeBar.total)
+        }
+        // The grid borrows days from the adjacent months, but the totals name the visible one.
+        val inMonth = days.filter { YearMonth.from(it.date) == month }
+        CalendarUi(
+            month = month,
+            days = days,
+            expenseTotal = inMonth.fold(ConvertedTotal.ZERO) { acc, day -> acc + day.expense },
+            incomeTotal = inMonth.fold(ConvertedTotal.ZERO) { acc, day -> acc + day.income },
+        )
+    }
+        .flowOn(Dispatchers.Default)
+        .stateInWhileSubscribed(
+            CalendarUi(
+                month = _calendarMonth.value,
+                days = emptyList(),
+                expenseTotal = ConvertedTotal.ZERO,
+                incomeTotal = ConvertedTotal.ZERO,
+            ),
+        )
+
+    /** From the calendar: the records of one day, every type, replacing the current filter. */
+    fun showDayInJournal(day: LocalDate) {
+        _filter.value = JournalFilter(period = JournalPeriod(day, day))
     }
 
     suspend fun loadTransaction(id: String): TransactionEntity? = repository.findTransaction(id)
