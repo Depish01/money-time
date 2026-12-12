@@ -5,7 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,14 +17,24 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,59 +51,88 @@ import dev.depish.money_time.mobile.theme.moneyColors
 import dev.depish.money_time.mobile.viewmodel.CalendarDay
 import dev.depish.money_time.mobile.viewmodel.CalendarUi
 import dev.depish.money_time.mobile.viewmodel.MobileFinanceViewModel
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
 
 private val WEEKDAY_LETTERS = listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
+private val WEEKEND_LETTERS = setOf("Сб", "Вс")
+private val SHORT_MONTH_NAMES = listOf("Янв", "Фев", "Мар", "Апр", "Май", "Июн", "Июл", "Авг", "Сен", "Окт", "Ноя", "Дек")
 
 /** Room for the day number at the top and two amount lines at the bottom, like a wall calendar. */
 private val CELL_HEIGHT = 84.dp
 
 /**
  * The month as a grid: one glance shows which days cost what, and how expenses and incomes line up
- * against the week. A day opens the journal narrowed to it, the same hand-off the chart bars use.
+ * against the week. Opened from the journal's top bar; a day opens the journal narrowed to it,
+ * the same hand-off the chart bars use.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CalendarScreen(
     viewModel: MobileFinanceViewModel,
     onShowInJournal: () -> Unit,
-    contentPadding: PaddingValues,
+    onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val ui by viewModel.calendar.collectAsStateWithLifecycle()
     val today = LocalDate.now()
+    var pickingMonth by remember { mutableStateOf(false) }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(contentPadding)
-            .verticalScroll(rememberScrollState()),
-    ) {
-        MonthNavigator(
-            month = ui.month,
-            onPrevious = { viewModel.shiftCalendarMonth(-1) },
-            onNext = { viewModel.shiftCalendarMonth(1) },
-        )
-        MonthTotals(ui)
-        WeekdayHeader()
-        CalendarGrid(
-            month = ui.month,
-            days = ui.days,
-            today = today,
-            onDayClick = { day ->
-                viewModel.showDayInJournal(day)
-                onShowInJournal()
-            },
-        )
-        MissingRatesNote(
-            missingCurrencies = ui.missingCurrencies,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+    Scaffold(
+        modifier = modifier,
+        topBar = {
+            TopAppBar(
+                title = { Text("Календарь") },
+                navigationIcon = {
+                    IconButton(onClick = onClose) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
+                    }
+                },
+            )
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            MonthNavigator(
+                month = ui.month,
+                onPrevious = { viewModel.shiftCalendarMonth(-1) },
+                onNext = { viewModel.shiftCalendarMonth(1) },
+                onPick = { pickingMonth = true },
+            )
+            MonthTotals(ui)
+            WeekdayHeader()
+            CalendarGrid(
+                month = ui.month,
+                days = ui.days,
+                today = today,
+                onDayClick = { day ->
+                    viewModel.showDayInJournal(day)
+                    onShowInJournal()
+                },
+            )
+            MissingRatesNote(
+                missingCurrencies = ui.missingCurrencies,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+        }
+    }
+
+    if (pickingMonth) {
+        MonthPickerDialog(
+            initial = ui.month,
+            onPick = { viewModel.showCalendarMonth(it) },
+            onDismiss = { pickingMonth = false },
         )
     }
 }
 
 @Composable
-private fun MonthNavigator(month: YearMonth, onPrevious: () -> Unit, onNext: () -> Unit) {
+private fun MonthNavigator(month: YearMonth, onPrevious: () -> Unit, onNext: () -> Unit, onPick: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -103,10 +141,98 @@ private fun MonthNavigator(month: YearMonth, onPrevious: () -> Unit, onNext: () 
         IconButton(onClick = onPrevious) {
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Предыдущий месяц")
         }
-        Text(text = formatMonthTitle(month), style = MaterialTheme.typography.titleMedium)
+        Text(
+            text = formatMonthTitle(month),
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onPick)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+        )
         // Nothing has been booked in the future, so the forward step stops at the current month.
         IconButton(onClick = onNext, enabled = month < YearMonth.now()) {
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Следующий месяц")
+        }
+    }
+}
+
+/** Year arrows and a 3×4 grid of months, for jumping back years at once instead of stepping. */
+@Composable
+private fun MonthPickerDialog(initial: YearMonth, onPick: (YearMonth) -> Unit, onDismiss: () -> Unit) {
+    val currentYear = YearMonth.now().year
+    var year by rememberSaveable { mutableStateOf(initial.year) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Выбор месяца") },
+        text = {
+            Column {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    IconButton(onClick = { year -= 1 }) {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Предыдущий год")
+                    }
+                    Text(text = year.toString(), style = MaterialTheme.typography.titleMedium)
+                    IconButton(onClick = { year += 1 }, enabled = year < currentYear) {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Следующий год")
+                    }
+                }
+                MonthGrid(
+                    year = year,
+                    selected = initial.takeIf { it.year == year },
+                    onPick = { month ->
+                        onPick(YearMonth.of(year, month))
+                        onDismiss()
+                    },
+                )
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
+    )
+}
+
+@Composable
+private fun MonthGrid(year: Int, selected: YearMonth?, onPick: (Int) -> Unit) {
+    val currentYear = YearMonth.now().year
+    val currentMonth = YearMonth.now().monthValue
+    Column {
+        (0 until 4).forEach { row ->
+            Row(modifier = Modifier.fillMaxWidth()) {
+                (1..3).forEach { column ->
+                    val month = row * 3 + column
+                    val isFuture = year > currentYear || (year == currentYear && month > currentMonth)
+                    val isSelected = selected?.monthValue == month
+                    val isCurrent = year == currentYear && month == currentMonth
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(3.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(
+                                if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
+                                else Color.Transparent,
+                            )
+                            .clickable(enabled = !isFuture) { onPick(month) }
+                            .padding(vertical = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = SHORT_MONTH_NAMES[month - 1],
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (isSelected || isCurrent) FontWeight.Bold else FontWeight.Normal,
+                            color = when {
+                                isFuture -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                isSelected || isCurrent -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.onSurface
+                            },
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -115,7 +241,12 @@ private fun MonthNavigator(month: YearMonth, onPrevious: () -> Unit, onNext: () 
 @Composable
 private fun MonthTotals(ui: CalendarUi) {
     val balance = ui.incomeTotal - ui.expenseTotal
-    val balanceText = (if (balance.baseMinor > 0) "+" else "") + formatTotal(balance)
+    val balanceText = when {
+        balance.baseMinor <= 0 -> formatTotal(balance)
+        // "≈ +2 197,86 руб.", not "+≈ …".
+        balance.approximate -> "≈ +" + formatAmount(balance.baseMinor)
+        else -> "+" + formatTotal(balance)
+    }
     Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
         TotalColumn(
             label = "Расход",
@@ -160,10 +291,12 @@ private fun TotalColumn(label: String, value: String, valueColor: Color, modifie
 private fun WeekdayHeader() {
     Row(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 6.dp)) {
         WEEKDAY_LETTERS.forEach { letter ->
+            val weekend = letter in WEEKEND_LETTERS
             Text(
                 text = letter,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = if (weekend) FontWeight.Bold else FontWeight.Normal,
+                color = if (weekend) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.weight(1f),
             )
@@ -267,10 +400,11 @@ private fun amountColor(color: Color, dimmed: Boolean): Color =
 @Composable
 private fun DayNumber(day: LocalDate, today: LocalDate, dimmed: Boolean) {
     val style = MaterialTheme.typography.labelSmall
-    val color = if (dimmed) {
-        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-    } else {
-        MaterialTheme.colorScheme.onSurface
+    val weekend = day.dayOfWeek == DayOfWeek.SATURDAY || day.dayOfWeek == DayOfWeek.SUNDAY
+    val color = when {
+        dimmed -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+        weekend -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurface
     }
     if (day == today) {
         Box(

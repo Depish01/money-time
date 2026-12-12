@@ -341,6 +341,10 @@ class MobileFinanceViewModel(private val repository: FinanceRepository) : ViewMo
         if (!shifted.atDay(1).isAfter(LocalDate.now())) _calendarMonth.value = shifted
     }
 
+    fun showCalendarMonth(month: YearMonth) {
+        if (!month.atDay(1).isAfter(LocalDate.now())) _calendarMonth.value = month
+    }
+
     /**
      * One expense and one income total per day of [calendarMonth], both converted into the base
      * currency. [summarize] walks the whole history, so this runs off the main thread; it reads

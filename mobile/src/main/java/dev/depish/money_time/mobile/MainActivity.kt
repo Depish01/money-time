@@ -76,9 +76,11 @@ import kotlinx.coroutines.launch
 private enum class Tab(val label: String) {
     Journal("Журнал"),
     Accounts("Счета"),
-    Calendar("Календарь"),
     Stats("Статистика"),
 }
+
+/** Return target for the journal filter when it was opened from the calendar page. */
+private const val RETURN_CALENDAR = "calendar"
 
 /** A screen opened above the tabs. They stack: Settings → Categories → one category. */
 private sealed interface Page {
@@ -101,6 +103,8 @@ private sealed interface Page {
     data class Category(val id: String?, val type: String) : Page
 
     data object Categories : Page
+
+    data object Calendar : Page
 
     data object Settings : Page
 
@@ -133,6 +137,7 @@ private val PageStackSaver: Saver<List<Page>, Any> = Saver(
                     is Page.Account -> "acc|${page.id.orEmpty()}"
                     is Page.Category -> "cat|${page.id.orEmpty()}|${page.type}"
                     Page.Categories -> "cats"
+                    Page.Calendar -> "calendar"
                     Page.Settings -> "settings"
                     Page.RecurringList -> "recurring"
                     is Page.Recurring -> "rec|${page.id.orEmpty()}"
@@ -159,6 +164,7 @@ private val PageStackSaver: Saver<List<Page>, Any> = Saver(
                 "acc" -> Page.Account(id)
                 "cat" -> Page.Category(id, parts.getOrElse(2) { TransactionType.EXPENSE.storageValue })
                 "cats" -> Page.Categories
+                "calendar" -> Page.Calendar
                 "settings" -> Page.Settings
                 "recurring" -> Page.RecurringList
                 "rec" -> Page.Recurring(id)
@@ -280,12 +286,15 @@ private fun MoneyTimeApp(
     // Back from a filtered journal drops the filter first, and from a day opened in the calendar
     // or a category in the statistics goes back there: the tabs are not on the page stack, so
     // without this Back would close the app.
-    var journalReturnTab by rememberSaveable { mutableStateOf<String?>(null) }
+    var journalReturnTarget by rememberSaveable { mutableStateOf<String?>(null) }
     val filterActive = viewModel.filter.collectAsStateWithLifecycle().value.isActive
     BackHandler(enabled = pages.isEmpty() && tab == Tab.Journal && filterActive) {
         viewModel.clearFilter()
-        journalReturnTab?.let { label -> tab = Tab.entries.first { it.label == label } }
-        journalReturnTab = null
+        journalReturnTarget?.let { target ->
+            if (target == RETURN_CALENDAR) pages = listOf(Page.Calendar)
+            else tab = Tab.entries.first { it.label == target }
+        }
+        journalReturnTarget = null
     }
 
     when (val page = pages.lastOrNull()) {
@@ -327,6 +336,19 @@ private fun MoneyTimeApp(
                 viewModel = viewModel,
                 onEditCategory = { category -> open(Page.Category(category.id, category.type)) },
                 onAddCategory = { type -> open(Page.Category(id = null, type = type)) },
+                onClose = ::close,
+                modifier = Modifier.fillMaxSize(),
+            )
+            return
+        }
+        Page.Calendar -> {
+            CalendarScreen(
+                viewModel = viewModel,
+                onShowInJournal = {
+                    pages = emptyList()
+                    tab = Tab.Journal
+                    journalReturnTarget = RETURN_CALENDAR
+                },
                 onClose = ::close,
                 modifier = Modifier.fillMaxSize(),
             )
@@ -418,6 +440,11 @@ private fun MoneyTimeApp(
             TopAppBar(
                 title = { Text(tab.label) },
                 actions = {
+                    if (tab == Tab.Journal) {
+                        IconButton(onClick = { open(Page.Calendar) }) {
+                            Icon(Icons.Filled.DateRange, contentDescription = "Календарь")
+                        }
+                    }
                     IconButton(onClick = { open(Page.Settings) }) {
                         Icon(Icons.Filled.Settings, contentDescription = "Настройки")
                     }
@@ -440,7 +467,7 @@ private fun MoneyTimeApp(
                     selected = tab == Tab.Journal,
                     onClick = {
                         tab = Tab.Journal
-                        journalReturnTab = null
+                        journalReturnTarget = null
                     },
                     icon = { Icon(Icons.AutoMirrored.Filled.List, contentDescription = null) },
                     label = { Text(Tab.Journal.label) },
@@ -450,12 +477,6 @@ private fun MoneyTimeApp(
                     onClick = { tab = Tab.Accounts },
                     icon = { Icon(Icons.Filled.AccountBalanceWallet, contentDescription = null) },
                     label = { Text(Tab.Accounts.label) },
-                )
-                NavigationBarItem(
-                    selected = tab == Tab.Calendar,
-                    onClick = { tab = Tab.Calendar },
-                    icon = { Icon(Icons.Filled.DateRange, contentDescription = null) },
-                    label = { Text(Tab.Calendar.label) },
                 )
                 NavigationBarItem(
                     selected = tab == Tab.Stats,
@@ -514,19 +535,11 @@ private fun MoneyTimeApp(
                 onTransfer = { open(Page.Transaction(id = null, type = TransactionType.TRANSFER.storageValue)) },
                 contentPadding = innerPadding,
             )
-            Tab.Calendar -> CalendarScreen(
-                viewModel = viewModel,
-                onShowInJournal = {
-                    tab = Tab.Journal
-                    journalReturnTab = Tab.Calendar.label
-                },
-                contentPadding = innerPadding,
-            )
             Tab.Stats -> StatsScreen(
                 viewModel = viewModel,
                 onShowInJournal = {
                     tab = Tab.Journal
-                    journalReturnTab = Tab.Stats.label
+                    journalReturnTarget = Tab.Stats.label
                 },
                 contentPadding = innerPadding,
             )
