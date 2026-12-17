@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -38,6 +39,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -81,7 +83,6 @@ import dev.depish.money_time.format.formatRelativeTime
 import dev.depish.money_time.mobile.bank.BankNotificationListener
 import dev.depish.money_time.mobile.components.accountTitle
 import dev.depish.money_time.mobile.recurring.RecurringReminders
-import dev.depish.money_time.mobile.theme.moneyColors
 import dev.depish.money_time.mobile.viewmodel.BankViewModel
 import dev.depish.money_time.mobile.viewmodel.DraftUi
 import dev.depish.money_time.mobile.viewmodel.RuleCheck
@@ -711,12 +712,14 @@ fun BankDraftsCard(
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+        ),
     ) {
         Text(
             text = "Из уведомлений банка",
             style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onTertiaryContainer,
             modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
         )
         drafts.forEachIndexed { index, item ->
@@ -740,12 +743,10 @@ fun BankDraftsCard(
                                 "похоже, уже записано".takeIf { draft.duplicateOfId != null },
                             ).joinToString(" · "),
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer,
                         )
                     }
                     Text(
                         text = (if (item.isIncome) "+" else "−") + formatAmount(draft.amountMinor, item.currency),
-                        color = if (item.isIncome) MaterialTheme.moneyColors.income else MaterialTheme.moneyColors.expense,
                         fontWeight = FontWeight.Medium,
                         style = MaterialTheme.typography.titleMedium,
                         maxLines = 1,
@@ -757,7 +758,10 @@ fun BankDraftsCard(
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextButton(onClick = { onDismiss(item) }) { Text("Отклонить") }
+                    TextButton(
+                        onClick = { onDismiss(item) },
+                        colors = ButtonDefaults.textButtonColors(contentColor = LocalContentColor.current),
+                    ) { Text("Отклонить") }
                     Button(onClick = { onBook(item) }) { Text("Записать") }
                 }
             }
