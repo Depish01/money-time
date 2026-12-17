@@ -39,6 +39,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -100,6 +102,7 @@ fun CalendarScreen(
         ) {
             MonthNavigator(
                 month = ui.month,
+                lastMonth = ui.lastMonth,
                 onPrevious = { viewModel.shiftCalendarMonth(-1) },
                 onNext = { viewModel.shiftCalendarMonth(1) },
                 onPick = { pickingMonth = true },
@@ -125,6 +128,7 @@ fun CalendarScreen(
     if (pickingMonth) {
         MonthPickerDialog(
             initial = ui.month,
+            lastMonth = ui.lastMonth,
             onPick = { viewModel.showCalendarMonth(it) },
             onDismiss = { pickingMonth = false },
         )
@@ -132,7 +136,13 @@ fun CalendarScreen(
 }
 
 @Composable
-private fun MonthNavigator(month: YearMonth, onPrevious: () -> Unit, onNext: () -> Unit, onPick: () -> Unit) {
+private fun MonthNavigator(
+    month: YearMonth,
+    lastMonth: YearMonth,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onPick: () -> Unit,
+) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -149,8 +159,7 @@ private fun MonthNavigator(month: YearMonth, onPrevious: () -> Unit, onNext: () 
                 .clickable(onClick = onPick)
                 .padding(horizontal = 12.dp, vertical = 6.dp),
         )
-        // Nothing has been booked in the future, so the forward step stops at the current month.
-        IconButton(onClick = onNext, enabled = month < YearMonth.now()) {
+        IconButton(onClick = onNext, enabled = month < lastMonth) {
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Следующий месяц")
         }
     }
@@ -158,9 +167,14 @@ private fun MonthNavigator(month: YearMonth, onPrevious: () -> Unit, onNext: () 
 
 /** Year arrows and a 3×4 grid of months, for jumping back years at once instead of stepping. */
 @Composable
-private fun MonthPickerDialog(initial: YearMonth, onPick: (YearMonth) -> Unit, onDismiss: () -> Unit) {
-    val currentYear = YearMonth.now().year
-    var year by rememberSaveable { mutableStateOf(initial.year) }
+private fun MonthPickerDialog(
+    initial: YearMonth,
+    lastMonth: YearMonth,
+    onPick: (YearMonth) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var requestedYear by rememberSaveable { mutableStateOf(initial.year) }
+    val year = minOf(requestedYear, lastMonth.year)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -172,19 +186,20 @@ private fun MonthPickerDialog(initial: YearMonth, onPick: (YearMonth) -> Unit, o
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    IconButton(onClick = { year -= 1 }) {
+                    IconButton(onClick = { requestedYear = year - 1 }) {
                         Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Предыдущий год")
                     }
                     Text(text = year.toString(), style = MaterialTheme.typography.titleMedium)
-                    IconButton(onClick = { year += 1 }, enabled = year < currentYear) {
+                    IconButton(onClick = { requestedYear = year + 1 }, enabled = year < lastMonth.year) {
                         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Следующий год")
                     }
                 }
                 MonthGrid(
                     year = year,
-                    selected = initial.takeIf { it.year == year },
+                    selected = initial,
+                    lastMonth = lastMonth,
                     onPick = { month ->
-                        onPick(YearMonth.of(year, month))
+                        onPick(month)
                         onDismiss()
                     },
                 )
@@ -196,17 +211,16 @@ private fun MonthPickerDialog(initial: YearMonth, onPick: (YearMonth) -> Unit, o
 }
 
 @Composable
-private fun MonthGrid(year: Int, selected: YearMonth?, onPick: (Int) -> Unit) {
-    val currentYear = YearMonth.now().year
-    val currentMonth = YearMonth.now().monthValue
+private fun MonthGrid(year: Int, selected: YearMonth, lastMonth: YearMonth, onPick: (YearMonth) -> Unit) {
+    val currentMonth = YearMonth.now()
     Column {
         (0 until 4).forEach { row ->
             Row(modifier = Modifier.fillMaxWidth()) {
                 (1..3).forEach { column ->
-                    val month = row * 3 + column
-                    val isFuture = year > currentYear || (year == currentYear && month > currentMonth)
-                    val isSelected = selected?.monthValue == month
-                    val isCurrent = year == currentYear && month == currentMonth
+                    val month = YearMonth.of(year, row * 3 + column)
+                    val enabled = month <= lastMonth
+                    val isSelected = selected == month
+                    val isCurrent = currentMonth == month
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -216,16 +230,16 @@ private fun MonthGrid(year: Int, selected: YearMonth?, onPick: (Int) -> Unit) {
                                 if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
                                 else Color.Transparent,
                             )
-                            .clickable(enabled = !isFuture) { onPick(month) }
+                            .clickable(enabled = enabled) { onPick(month) }
                             .padding(vertical = 12.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = SHORT_MONTH_NAMES[month - 1],
+                            text = SHORT_MONTH_NAMES[month.monthValue - 1],
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = if (isSelected || isCurrent) FontWeight.Bold else FontWeight.Normal,
                             color = when {
-                                isFuture -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
                                 isSelected || isCurrent -> MaterialTheme.colorScheme.primary
                                 else -> MaterialTheme.colorScheme.onSurface
                             },
@@ -352,31 +366,45 @@ private fun DayCell(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val hasRecords = day.expense.baseMinor > 0 || day.income.baseMinor > 0
+    val hasExpense = day.expense.baseMinor > 0
+    val hasIncome = day.income.baseMinor > 0
     // Days of the visible month are dimmed once they lie ahead; borrowed days always are.
     val isFuture = day.date.isAfter(today)
     val dimmed = adjacent || isFuture
     Box(
-        modifier = if (hasRecords) modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick) else modifier,
+        modifier = if (day.hasTransactions) {
+            modifier.clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = "Открыть записи за день", onClick = onClick)
+        } else {
+            modifier
+        },
     ) {
         Column(modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 4.dp)) {
             DayNumber(day = day.date, today = today, dimmed = dimmed)
             Spacer(modifier = Modifier.weight(1f))
-            if (hasRecords) {
+            if (hasExpense || hasIncome) {
                 Column(horizontalAlignment = Alignment.End, modifier = Modifier.fillMaxWidth()) {
-                    if (day.expense.baseMinor > 0) {
+                    if (hasExpense) {
                         Amount(
                             text = "−" + formatCellAmount(day.expense.baseMinor),
                             color = amountColor(MaterialTheme.moneyColors.expense, dimmed),
                         )
                     }
-                    if (day.income.baseMinor > 0) {
+                    if (hasIncome) {
                         Amount(
                             text = "+" + formatCellAmount(day.income.baseMinor),
                             color = amountColor(MaterialTheme.moneyColors.income, dimmed),
                         )
                     }
                 }
+            } else if (day.hasTransactions) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.End)
+                        .padding(bottom = 4.dp)
+                        .size(6.dp)
+                        .background(amountColor(MaterialTheme.colorScheme.primary, dimmed), CircleShape)
+                        .semantics { contentDescription = "Есть операции" },
+                )
             }
         }
     }

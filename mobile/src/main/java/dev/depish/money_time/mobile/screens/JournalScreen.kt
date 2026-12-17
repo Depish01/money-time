@@ -88,6 +88,7 @@ fun JournalScreen(
             filter = filter,
             accounts = accounts,
             categories = categories,
+            latestTransactionDate = journal.latestTransactionDate,
             onChange = viewModel::updateFilter,
             onClear = viewModel::clearFilter,
         )

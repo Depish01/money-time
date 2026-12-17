@@ -64,6 +64,7 @@ fun JournalFilterBar(
     filter: JournalFilter,
     accounts: List<AccountEntity>,
     categories: List<CategoryEntity>,
+    latestTransactionDate: LocalDate?,
     onChange: ((JournalFilter) -> JournalFilter) -> Unit,
     onClear: () -> Unit,
     modifier: Modifier = Modifier,
@@ -115,7 +116,11 @@ fun JournalFilterBar(
                     })
                 }
                 add((filter.period != null) to {
-                    PeriodChip(filter.period, onSelect = { period -> onChange { it.copy(period = period) } })
+                    PeriodChip(
+                        period = filter.period,
+                        latestTransactionDate = latestTransactionDate,
+                        onSelect = { period -> onChange { it.copy(period = period) } },
+                    )
                 })
                 // A chosen category already says the type; a chip repeating it would only push the
                 // category itself off the screen.
@@ -160,7 +165,11 @@ private fun SearchField(
 }
 
 @Composable
-private fun PeriodChip(period: JournalPeriod?, onSelect: (JournalPeriod?) -> Unit) {
+private fun PeriodChip(
+    period: JournalPeriod?,
+    latestTransactionDate: LocalDate?,
+    onSelect: (JournalPeriod?) -> Unit,
+) {
     var pickingDates by remember { mutableStateOf(false) }
     MenuChip(
         label = period?.let { formatPeriod(it) } ?: "Период",
@@ -190,7 +199,13 @@ private fun PeriodChip(period: JournalPeriod?, onSelect: (JournalPeriod?) -> Uni
     }
 
     if (pickingDates) {
-        PeriodPickerDialog(initial = period, onPicked = onSelect, onDismiss = { pickingDates = false })
+        val today = LocalDate.now()
+        PeriodPickerDialog(
+            initial = period,
+            onPicked = onSelect,
+            onDismiss = { pickingDates = false },
+            lastSelectableDate = maxOf(today, latestTransactionDate ?: today),
+        )
     }
 }
 

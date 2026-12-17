@@ -82,6 +82,7 @@ data class JournalUi(
     val found: FilterResult?,
     /** True until the database has answered, so the screen does not flash "no records" on start. */
     val loading: Boolean = false,
+    val latestTransactionDate: LocalDate? = null,
 )
 
 data class FilterResult(val count: Int, val expense: ConvertedTotal, val income: ConvertedTotal) {
@@ -110,10 +111,12 @@ data class CalendarDay(
     val date: LocalDate,
     val expense: ConvertedTotal,
     val income: ConvertedTotal,
+    val hasTransactions: Boolean,
 )
 
 data class CalendarUi(
     val month: YearMonth,
+    val lastMonth: YearMonth,
     /**
      * Every day of the on-screen grid: the month itself plus the days of the adjacent months that
      * complete its first and last week.
@@ -224,6 +227,7 @@ class MobileFinanceViewModel(private val repository: FinanceRepository) : ViewMo
             }
         JournalUi(
             days = days,
+            latestTransactionDate = transactions.latestDate(),
             found = if (filter.isActive) {
                 FilterResult(
                     count = rows.size,
@@ -335,14 +339,13 @@ class MobileFinanceViewModel(private val repository: FinanceRepository) : ViewMo
 
     private val _calendarMonth = MutableStateFlow(YearMonth.now())
 
-    /** Stepping forward stops at the current month: nothing has been booked in the future. */
     fun shiftCalendarMonth(steps: Int) {
-        val shifted = _calendarMonth.value.plusMonths(steps.toLong())
-        if (!shifted.atDay(1).isAfter(LocalDate.now())) _calendarMonth.value = shifted
+        val displayed = minOf(_calendarMonth.value, calendar.value.lastMonth)
+        showCalendarMonth(displayed.plusMonths(steps.toLong()))
     }
 
     fun showCalendarMonth(month: YearMonth) {
-        if (!month.atDay(1).isAfter(LocalDate.now())) _calendarMonth.value = month
+        if (month <= calendar.value.lastMonth) _calendarMonth.value = month
     }
 
     /**
@@ -355,12 +358,20 @@ class MobileFinanceViewModel(private val repository: FinanceRepository) : ViewMo
         repository.allTransactions,
         repository.accountsIncludingArchived,
         repository.converter,
-    ) { month, transactions, accounts, converter ->
+        currentMonthUpdates(),
+    ) { selectedMonth, transactions, accounts, converter, currentMonth ->
+        val zone = ZoneId.systemDefault()
+        val lastMonth = transactions.latestDate(zone)?.let(YearMonth::from)?.coerceAtLeast(currentMonth)
+            ?: currentMonth
+        val month = minOf(selectedMonth, lastMonth)
         // Weeks start on Monday, so the grid reaches into the adjacent months and the summary
         // has to cover it; a month grid is at most 42 days, inside the daily-bucket limit.
         val gridStart = month.atDay(1).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
         val gridEnd = month.atEndOfMonth().with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY))
         val period = StatsPeriod.custom(gridStart, gridEnd)
+        val daysWithTransactions = transactions.mapTo(mutableSetOf()) {
+            Instant.ofEpochMilli(it.timestamp).atZone(zone).toLocalDate()
+        }
         val currencyByAccount = accounts.associate { it.id to it.currency }
         fun entries(type: String) = transactions
             .filter { it.type == type }
@@ -373,16 +384,18 @@ class MobileFinanceViewModel(private val repository: FinanceRepository) : ViewMo
                     amountMinor = it.amountMinor,
                 )
             }
-        val today = LocalDate.now()
-        val expense = summarize(entries(EXPENSE), period, converter, today)
-        val income = summarize(entries(INCOME), period, converter, today)
+        val today = LocalDate.now(zone)
+        val expense = summarize(entries(EXPENSE), period, converter, today, zone)
+        val income = summarize(entries(INCOME), period, converter, today, zone)
         val days = expense.bars.zip(income.bars) { bar, incomeBar ->
-            CalendarDay(bar.range.start, bar.total, incomeBar.total)
+            val date = bar.range.start
+            CalendarDay(date, bar.total, incomeBar.total, hasTransactions = date in daysWithTransactions)
         }
         // The grid borrows days from the adjacent months, but the totals name the visible one.
         val inMonth = days.filter { YearMonth.from(it.date) == month }
         CalendarUi(
             month = month,
+            lastMonth = lastMonth,
             days = days,
             expenseTotal = inMonth.fold(ConvertedTotal.ZERO) { acc, day -> acc + day.expense },
             incomeTotal = inMonth.fold(ConvertedTotal.ZERO) { acc, day -> acc + day.income },
@@ -392,6 +405,7 @@ class MobileFinanceViewModel(private val repository: FinanceRepository) : ViewMo
         .stateInWhileSubscribed(
             CalendarUi(
                 month = _calendarMonth.value,
+                lastMonth = _calendarMonth.value,
                 days = emptyList(),
                 expenseTotal = ConvertedTotal.ZERO,
                 incomeTotal = ConvertedTotal.ZERO,
@@ -530,6 +544,10 @@ class MobileFinanceViewModel(private val repository: FinanceRepository) : ViewMo
     private fun <T> Flow<T>.stateInWhileSubscribed(initial: T): StateFlow<T> =
         stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initial)
 }
+
+/** The repository delivers active transactions newest first. */
+private fun List<TransactionEntity>.latestDate(zone: ZoneId = ZoneId.systemDefault()): LocalDate? =
+    firstOrNull()?.let { Instant.ofEpochMilli(it.timestamp).atZone(zone).toLocalDate() }
 
 private fun startOfDay(timestampMillis: Long): Long {
     val zone = ZoneId.systemDefault()
