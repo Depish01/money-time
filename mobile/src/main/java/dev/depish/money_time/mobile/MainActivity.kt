@@ -10,6 +10,7 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
@@ -28,6 +29,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -46,6 +48,7 @@ import dev.depish.money_time.data.TransactionEntity
 import dev.depish.money_time.data.TransactionType
 import dev.depish.money_time.mobile.screens.AccountEditorScreen
 import dev.depish.money_time.mobile.screens.AccountsScreen
+import dev.depish.money_time.mobile.screens.AccountsEntryScreen
 import dev.depish.money_time.mobile.screens.BankDraftsCard
 import dev.depish.money_time.mobile.screens.BankSettingsScreen
 import dev.depish.money_time.mobile.screens.CalendarScreen
@@ -58,6 +61,8 @@ import dev.depish.money_time.mobile.screens.RecurringEditorScreen
 import dev.depish.money_time.mobile.screens.RecurringListScreen
 import dev.depish.money_time.mobile.screens.RuleEditorScreen
 import dev.depish.money_time.mobile.screens.SettingsScreen
+import dev.depish.money_time.mobile.screens.QuickExpenseScreen
+import dev.depish.money_time.mobile.screens.OperationDestination
 import dev.depish.money_time.mobile.screens.StatsScreen
 import dev.depish.money_time.mobile.screens.TransactionEditorScreen
 import dev.depish.money_time.mobile.theme.MoneyTimeTheme
@@ -99,6 +104,14 @@ private sealed interface Page {
 
     data class Account(val id: String?) : Page
 
+    data class QuickOperation(
+        val sourceId: String? = null,
+        val destination: OperationDestination? = null,
+        val transfer: Boolean = false,
+    ) : Page
+
+    data object ManageAccounts : Page
+
     /** Null [id] creates a new category of [type]. */
     data class Category(val id: String?, val type: String) : Page
 
@@ -135,6 +148,8 @@ private val PageStackSaver: Saver<List<Page>, Any> = Saver(
                         "tx|${page.id.orEmpty()}|${page.type}|${page.recurringId.orEmpty()}|${page.recurringIndex}|" +
                             page.draftId.orEmpty()
                     is Page.Account -> "acc|${page.id.orEmpty()}"
+                    is Page.QuickOperation -> "quick|${page.sourceId.orEmpty()}|${page.destination?.id.orEmpty()}|${page.transfer}"
+                    Page.ManageAccounts -> "manage-accounts"
                     is Page.Category -> "cat|${page.id.orEmpty()}|${page.type}"
                     Page.Categories -> "cats"
                     Page.Calendar -> "calendar"
@@ -162,6 +177,14 @@ private val PageStackSaver: Saver<List<Page>, Any> = Saver(
                     draftId = parts.getOrNull(5)?.ifEmpty { null },
                 )
                 "acc" -> Page.Account(id)
+                "quick-expense", "quick" -> {
+                    val transfer = parts.getOrNull(3) == "true"
+                    val destination = parts.getOrNull(2)?.takeIf { it.isNotEmpty() }?.let {
+                        if (transfer) OperationDestination.Account(it) else OperationDestination.Category(it)
+                    }
+                    Page.QuickOperation(id, destination, transfer)
+                }
+                "manage-accounts" -> Page.ManageAccounts
                 "cat" -> Page.Category(id, parts.getOrElse(2) { TransactionType.EXPENSE.storageValue })
                 "cats" -> Page.Categories
                 "calendar" -> Page.Calendar
@@ -298,6 +321,39 @@ private fun MoneyTimeApp(
     }
 
     when (val page = pages.lastOrNull()) {
+        is Page.QuickOperation -> {
+            QuickExpenseScreen(
+                viewModel = viewModel,
+                initialAccountId = page.sourceId,
+                initialDestination = page.destination,
+                startWithTransfer = page.transfer,
+                onClose = ::close,
+                onIncome = {
+                    pages = pages.dropLast(1) + Page.Transaction(id = null, type = TransactionType.INCOME.storageValue)
+                },
+            )
+            return
+        }
+        Page.ManageAccounts -> {
+            Scaffold(topBar = {
+                TopAppBar(
+                    title = { Text("Управление счетами") },
+                    navigationIcon = {
+                        IconButton(onClick = ::close) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
+                        }
+                    },
+                )
+            }) { padding ->
+                AccountsScreen(
+                    viewModel = accountsViewModel,
+                    onEditAccount = { open(Page.Account(it)) },
+                    onAddAccount = { open(Page.Account(id = null)) },
+                    contentPadding = padding,
+                )
+            }
+            return
+        }
         is Page.Transaction -> {
             TransactionEditorScreen(
                 viewModel = viewModel,
@@ -445,6 +501,9 @@ private fun MoneyTimeApp(
                             Icon(Icons.Filled.DateRange, contentDescription = "Календарь")
                         }
                     }
+                    if (tab == Tab.Accounts) {
+                        TextButton(onClick = { open(Page.ManageAccounts) }) { Text("Управление") }
+                    }
                     IconButton(onClick = { open(Page.Settings) }) {
                         Icon(Icons.Filled.Settings, contentDescription = "Настройки")
                     }
@@ -455,7 +514,7 @@ private fun MoneyTimeApp(
         floatingActionButton = {
             if (tab == Tab.Journal) {
                 FloatingActionButton(
-                    onClick = { open(Page.Transaction(id = null, type = TransactionType.EXPENSE.storageValue)) },
+                    onClick = { open(Page.QuickOperation()) },
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = "Добавить запись")
                 }
@@ -528,12 +587,14 @@ private fun MoneyTimeApp(
                     }
                 },
             )
-            Tab.Accounts -> AccountsScreen(
+            Tab.Accounts -> AccountsEntryScreen(
                 viewModel = accountsViewModel,
-                onEditAccount = { id -> open(Page.Account(id)) },
-                onAddAccount = { open(Page.Account(id = null)) },
-                onTransfer = { open(Page.Transaction(id = null, type = TransactionType.TRANSFER.storageValue)) },
+                financeViewModel = viewModel,
                 contentPadding = innerPadding,
+                onPick = { source, destination ->
+                    open(Page.QuickOperation(source, destination, transfer = destination is OperationDestination.Account))
+                },
+                onTransfer = { source -> open(Page.QuickOperation(sourceId = source, transfer = true)) },
             )
             Tab.Stats -> StatsScreen(
                 viewModel = viewModel,

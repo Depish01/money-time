@@ -26,6 +26,7 @@ import dev.depish.money_time.stats.StatsScale
 import dev.depish.money_time.stats.StatsSummary
 import dev.depish.money_time.stats.summarize
 import java.time.LocalDate
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -263,6 +264,28 @@ class MobileFinanceViewModel(private val repository: FinanceRepository) : ViewMo
         }
         .stateInWhileSubscribed(MonthSummary(ConvertedTotal.ZERO, ConvertedTotal.ZERO))
 
+    val monthExpensesByCategory: StateFlow<Map<String, ConvertedTotal>?> = combine(
+        currentMonthUpdates(),
+        repository.allTransactions,
+        repository.accountsIncludingArchived,
+        repository.converter,
+    ) { month, transactions, accounts, converter ->
+        val (from, until) = month.bounds()
+        val currencyByAccount = accounts.associate { it.id to it.currency }
+        transactions.asSequence()
+            .filter { it.type == EXPENSE && it.timestamp >= from && it.timestamp < until }
+            .mapNotNull { transaction ->
+                transaction.categoryId?.let { categoryId ->
+                    categoryId to CurrencyAmount(
+                        currencyByAccount[transaction.accountId] ?: Currencies.BASE,
+                        transaction.amountMinor,
+                    )
+                }
+            }
+            .groupBy({ it.first }, { it.second })
+            .mapValues { (_, amounts) -> converter.total(amounts) }
+    }.flowOn(Dispatchers.Default).stateInWhileSubscribed(null)
+
     private val _statsPeriod = MutableStateFlow(StatsPeriod.current(StatsScale.MONTH, LocalDate.now()))
     private val _statsType = MutableStateFlow(EXPENSE)
 
@@ -436,26 +459,33 @@ class MobileFinanceViewModel(private val repository: FinanceRepository) : ViewMo
         accountId: String,
         timestamp: Long,
         note: String?,
+        onError: (() -> Unit)? = null,
         onSaved: () -> Unit,
     ) {
         if (amountMinor <= 0L) return
         viewModelScope.launch {
-            if (existing == null) {
-                repository.addTransaction(amountMinor, type, categoryId, timestamp, note, accountId)
-            } else {
-                repository.updateTransaction(
-                    existing.copy(
-                        amountMinor = amountMinor,
-                        type = type,
-                        categoryId = categoryId,
-                        accountId = accountId,
-                        // The record may have been a transfer before this edit.
-                        toAccountId = null,
-                        toAmountMinor = null,
-                        timestamp = timestamp,
-                        note = note,
-                    ),
-                )
+            try {
+                if (existing == null) {
+                    repository.addTransaction(amountMinor, type, categoryId, timestamp, note, accountId)
+                } else {
+                    repository.updateTransaction(
+                        existing.copy(
+                            amountMinor = amountMinor,
+                            type = type,
+                            categoryId = categoryId,
+                            accountId = accountId,
+                            // The record may have been a transfer before this edit.
+                            toAccountId = null,
+                            toAmountMinor = null,
+                            timestamp = timestamp,
+                            note = note,
+                        ),
+                    )
+                }
+            } catch (error: Exception) {
+                if (error is CancellationException || onError == null) throw error
+                onError()
+                return@launch
             }
             onSaved()
         }
@@ -473,25 +503,32 @@ class MobileFinanceViewModel(private val repository: FinanceRepository) : ViewMo
         toAmountMinor: Long,
         timestamp: Long,
         note: String?,
+        onError: (() -> Unit)? = null,
         onSaved: () -> Unit,
     ) {
         if (amountMinor <= 0L || toAmountMinor <= 0L || fromAccountId == toAccountId) return
         viewModelScope.launch {
-            if (existing == null) {
-                repository.addTransfer(fromAccountId, amountMinor, toAccountId, toAmountMinor, timestamp, note)
-            } else {
-                repository.updateTransaction(
-                    existing.copy(
-                        amountMinor = amountMinor,
-                        type = TransactionType.TRANSFER.storageValue,
-                        categoryId = null,
-                        accountId = fromAccountId,
-                        toAccountId = toAccountId,
-                        toAmountMinor = toAmountMinor,
-                        timestamp = timestamp,
-                        note = note,
-                    ),
-                )
+            try {
+                if (existing == null) {
+                    repository.addTransfer(fromAccountId, amountMinor, toAccountId, toAmountMinor, timestamp, note)
+                } else {
+                    repository.updateTransaction(
+                        existing.copy(
+                            amountMinor = amountMinor,
+                            type = TransactionType.TRANSFER.storageValue,
+                            categoryId = null,
+                            accountId = fromAccountId,
+                            toAccountId = toAccountId,
+                            toAmountMinor = toAmountMinor,
+                            timestamp = timestamp,
+                            note = note,
+                        ),
+                    )
+                }
+            } catch (error: Exception) {
+                if (error is CancellationException || onError == null) throw error
+                onError()
+                return@launch
             }
             onSaved()
         }

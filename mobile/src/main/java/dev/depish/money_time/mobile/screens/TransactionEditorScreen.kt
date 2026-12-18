@@ -3,42 +3,49 @@ package dev.depish.money_time.mobile.screens
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.depish.money_time.data.AccountEntity
@@ -47,10 +54,12 @@ import dev.depish.money_time.data.TransactionType
 import dev.depish.money_time.format.Currencies
 import dev.depish.money_time.format.formatAmountInput
 import dev.depish.money_time.format.formatDateTime
+import dev.depish.money_time.format.formatTime
 import dev.depish.money_time.format.parseAmountMinor
 import dev.depish.money_time.mobile.components.AccountPicker
 import dev.depish.money_time.mobile.components.AmountField
 import dev.depish.money_time.mobile.components.CategoryChips
+import dev.depish.money_time.mobile.components.TransactionDatePicker
 import dev.depish.money_time.mobile.viewmodel.EditorPrefill
 import dev.depish.money_time.mobile.viewmodel.MobileFinanceViewModel
 import java.math.BigDecimal
@@ -59,7 +68,6 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
-import java.time.ZoneOffset
 
 private val EXPENSE = TransactionType.EXPENSE.storageValue
 private val INCOME = TransactionType.INCOME.storageValue
@@ -112,7 +120,7 @@ fun TransactionEditorScreen(
     var toAmountEdited by remember(transactionId) { mutableStateOf(false) }
     var timestamp by remember(transactionId) { mutableStateOf(System.currentTimeMillis()) }
     var note by remember(transactionId) { mutableStateOf("") }
-    var showDatePicker by remember { mutableStateOf(false) }
+    var detailsExpanded by rememberSaveable(transactionId, fromRecurringId, fromRecurringIndex) { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
 
     LaunchedEffect(transactionId) {
@@ -227,13 +235,62 @@ fun TransactionEditorScreen(
                 },
             )
         },
+        bottomBar = {
+            Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+                Button(
+                    onClick = {
+                        val from = account ?: return@Button
+                        val cleanNote = note.trim().ifBlank { null }
+                        if (type == TRANSFER) {
+                            val to = toAccount ?: return@Button
+                            viewModel.saveTransfer(
+                                existing = existing,
+                                fromAccountId = from.id,
+                                amountMinor = amountMinor,
+                                toAccountId = to.id,
+                                toAmountMinor = toAmountMinor,
+                                timestamp = timestamp,
+                                note = cleanNote,
+                                onSaved = onClose,
+                            )
+                        } else {
+                            viewModel.save(
+                                existing = existing,
+                                amountMinor = amountMinor,
+                                type = type,
+                                categoryId = categoryId ?: return@Button,
+                                accountId = from.id,
+                                timestamp = timestamp,
+                                note = cleanNote,
+                                onSaved = {
+                                    if (fromRecurringId != null) {
+                                        viewModel.markRecurringBooked(fromRecurringId, fromRecurringIndex)
+                                    }
+                                    onSavedOnAccount?.invoke(from.id)
+                                    onClose()
+                                },
+                            )
+                        }
+                    },
+                    enabled = canSave,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .imePadding()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    Text("Сохранить")
+                }
+            }
+        },
     ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp),
+                .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             val options = listOf(EXPENSE to "Расход", INCOME to "Доход", TRANSFER to "Перевод")
@@ -341,90 +398,60 @@ fun TransactionEditorScreen(
                 }
             }
 
-            Column {
-                Text(
-                    text = "Когда",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 8.dp),
-                )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedCard(
+                    onClick = { detailsExpanded = !detailsExpanded },
+                    modifier = Modifier.fillMaxWidth().semantics {
+                        stateDescription = if (detailsExpanded) "Развёрнуто" else "Свёрнуто"
+                    },
                 ) {
-                    OutlinedButton(onClick = { showDatePicker = true }) {
-                        Text(formatDateTime(timestamp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Детали", style = MaterialTheme.typography.titleSmall)
+                            if (!detailsExpanded) {
+                                val zone = ZoneId.systemDefault()
+                                val date = Instant.ofEpochMilli(timestamp).atZone(zone).toLocalDate()
+                                Text(
+                                    text = if (date == LocalDate.now(zone)) "Сегодня, ${formatTime(timestamp)}"
+                                    else formatDateTime(timestamp),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                if (note.isNotBlank()) {
+                                    Text(
+                                        text = note.trim(),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                        Icon(
+                            imageVector = if (detailsExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                            contentDescription = null,
+                        )
                     }
-                    TextButton(onClick = { showTimePicker = true }) { Text("Время") }
+                }
+                if (detailsExpanded) {
+                    TransactionDatePicker(timestamp, onChange = { timestamp = it })
+                    TextButton(onClick = { showTimePicker = true }) {
+                        Text("Время · ${formatTime(timestamp)}")
+                    }
+                    OutlinedTextField(
+                        value = note,
+                        onValueChange = { note = it },
+                        label = { Text("Заметка") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
             }
-
-            OutlinedTextField(
-                value = note,
-                onValueChange = { note = it },
-                label = { Text("Заметка") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            Button(
-                onClick = {
-                    val from = account ?: return@Button
-                    val cleanNote = note.trim().ifBlank { null }
-                    if (type == TRANSFER) {
-                        val to = toAccount ?: return@Button
-                        viewModel.saveTransfer(
-                            existing = existing,
-                            fromAccountId = from.id,
-                            amountMinor = amountMinor,
-                            toAccountId = to.id,
-                            toAmountMinor = toAmountMinor,
-                            timestamp = timestamp,
-                            note = cleanNote,
-                            onSaved = onClose,
-                        )
-                    } else {
-                        viewModel.save(
-                            existing = existing,
-                            amountMinor = amountMinor,
-                            type = type,
-                            categoryId = categoryId ?: return@Button,
-                            accountId = from.id,
-                            timestamp = timestamp,
-                            note = cleanNote,
-                            onSaved = {
-                                if (fromRecurringId != null) {
-                                    viewModel.markRecurringBooked(fromRecurringId, fromRecurringIndex)
-                                }
-                                onSavedOnAccount?.invoke(from.id)
-                                onClose()
-                            },
-                        )
-                    }
-                },
-                enabled = canSave,
-                modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp),
-            ) {
-                Text("Сохранить")
-            }
-        }
-    }
-
-    if (showDatePicker) {
-        val state = rememberDatePickerState(initialSelectedDateMillis = toUtcDateMillis(timestamp))
-        DatePickerDialog(
-            onDismissRequest = { showDatePicker = false },
-            confirmButton = {
-                TextButton(onClick = {
-                    state.selectedDateMillis?.let { timestamp = withDate(timestamp, it) }
-                    showDatePicker = false
-                }) { Text("Готово") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDatePicker = false }) { Text("Отмена") }
-            },
-        ) {
-            DatePicker(state = state)
         }
     }
 
@@ -455,7 +482,7 @@ fun TransactionEditorScreen(
  * Under the received amount: the rate the two figures imply, which is what the user wants to
  * compare with the bank statement, and where a suggested figure came from.
  */
-private fun transferHint(
+internal fun transferHint(
     amountMinor: Long,
     currency: String,
     toAmountMinor: Long,
@@ -473,23 +500,11 @@ private fun transferHint(
     val rate = BigDecimal(otherMinor).divide(BigDecimal(unitMinor), 4, RoundingMode.HALF_UP)
         .stripTrailingZeros().toPlainString().replace('.', ',')
     val implied = "1 ${Currencies.label(unit)} = $rate ${Currencies.label(other)}"
-    return if (edited) "Курс перевода: $implied" else "По курсу НБРБ: $implied. Исправьте по выписке банка"
+    return if (edited) "Курс перевода: $implied"
+    else "По курсу НБРБ: ${implied.trimEnd('.')}. Исправьте по выписке банка"
 }
 
 private data class Quote(val unit: String, val unitMinor: Long, val other: String, val otherMinor: Long)
-
-/** [DatePicker] works in UTC midnights, the record in local time; these two keep them apart. */
-private fun toUtcDateMillis(timestampMillis: Long): Long {
-    val date = Instant.ofEpochMilli(timestampMillis).atZone(ZoneId.systemDefault()).toLocalDate()
-    return date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-}
-
-private fun withDate(timestampMillis: Long, utcDateMillis: Long): Long {
-    val zone = ZoneId.systemDefault()
-    val time = Instant.ofEpochMilli(timestampMillis).atZone(zone).toLocalTime()
-    val date = Instant.ofEpochMilli(utcDateMillis).atZone(ZoneOffset.UTC).toLocalDate()
-    return LocalDate.from(date).atTime(time).atZone(zone).toInstant().toEpochMilli()
-}
 
 private fun withTime(timestampMillis: Long, hour: Int, minute: Int): Long {
     val zone = ZoneId.systemDefault()

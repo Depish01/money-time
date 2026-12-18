@@ -18,7 +18,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -47,15 +46,13 @@ import dev.depish.money_time.mobile.viewmodel.AccountUi
 import dev.depish.money_time.mobile.viewmodel.AccountsViewModel
 
 /**
- * Balances of all accounts, each in its own currency, and their sum in the base currency on top.
- * The order set here is the order of every account picker.
+ * Account management and the order used by account pickers.
  */
 @Composable
 fun AccountsScreen(
     viewModel: AccountsViewModel,
     onEditAccount: (String) -> Unit,
     onAddAccount: () -> Unit,
-    onTransfer: () -> Unit,
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
 ) {
@@ -120,14 +117,6 @@ fun AccountsScreen(
                 OutlinedButton(onClick = onAddAccount, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.padding(end = 8.dp))
                     Text("Новый счёт")
-                }
-                OutlinedButton(
-                    onClick = onTransfer,
-                    enabled = ui.active.size > 1,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(Icons.Filled.SwapHoriz, contentDescription = null, modifier = Modifier.padding(end = 8.dp))
-                    Text("Перевод")
                 }
             }
         }

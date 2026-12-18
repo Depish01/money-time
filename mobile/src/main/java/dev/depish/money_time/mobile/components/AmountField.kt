@@ -15,7 +15,13 @@ import dev.depish.money_time.format.MAX_AMOUNT_INTEGER_DIGITS
 
 /** A large amount field with the currency as suffix; input is kept to what parseAmountMinor accepts. */
 @Composable
-fun AmountField(label: String, value: String, currency: String, onValueChange: (String) -> Unit) {
+fun AmountField(
+    label: String,
+    value: String,
+    currency: String,
+    modifier: Modifier = Modifier,
+    onValueChange: (String) -> Unit,
+) {
     OutlinedTextField(
         value = value,
         onValueChange = { onValueChange(sanitizeAmountInput(it)) },
@@ -28,7 +34,7 @@ fun AmountField(label: String, value: String, currency: String, onValueChange: (
             textAlign = TextAlign.End,
         ),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
     )
 }
 
