@@ -2,6 +2,10 @@ package dev.depish.money_time.mobile.components
 
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -20,6 +24,8 @@ fun AmountField(
     value: String,
     currency: String,
     modifier: Modifier = Modifier,
+    readOnly: Boolean = false,
+    onCalculator: (() -> Unit)? = null,
     onValueChange: (String) -> Unit,
 ) {
     OutlinedTextField(
@@ -28,6 +34,14 @@ fun AmountField(
         label = { Text(label) },
         placeholder = { Text("0") },
         suffix = { Text(Currencies.label(currency)) },
+        trailingIcon = onCalculator?.let { open ->
+            {
+                IconButton(onClick = open) {
+                    Icon(Icons.Filled.Calculate, contentDescription = "Открыть калькулятор: $label")
+                }
+            }
+        },
+        readOnly = readOnly,
         singleLine = true,
         textStyle = TextStyle(
             fontSize = MaterialTheme.typography.headlineMedium.fontSize,

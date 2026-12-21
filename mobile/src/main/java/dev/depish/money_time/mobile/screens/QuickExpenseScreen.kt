@@ -78,6 +78,7 @@ import dev.depish.money_time.format.formatTotal
 import dev.depish.money_time.format.parseAmountMinor
 import dev.depish.money_time.icons.categoryIconFor
 import dev.depish.money_time.mobile.components.AmountField
+import dev.depish.money_time.mobile.components.AmountCalculatorPanel
 import dev.depish.money_time.mobile.components.TransactionDatePicker
 import dev.depish.money_time.mobile.components.accountTitle
 import dev.depish.money_time.mobile.viewmodel.AccountsViewModel
@@ -90,6 +91,8 @@ internal sealed interface OperationDestination {
     data class Category(override val id: String) : OperationDestination
     data class Account(override val id: String) : OperationDestination
 }
+
+private enum class CalculatorField { SOURCE, RECEIVED }
 
 @Composable
 internal fun AccountsEntryScreen(
@@ -149,6 +152,7 @@ internal fun QuickExpenseScreen(
     var editedCurrencyPair by rememberSaveable { mutableStateOf<String?>(null) }
     var note by rememberSaveable { mutableStateOf("") }
     var timestamp by rememberSaveable { mutableStateOf(System.currentTimeMillis()) }
+    var calculatorField by rememberSaveable { mutableStateOf<CalculatorField?>(null) }
     var saving by remember { mutableStateOf(false) }
     var saveFailed by remember { mutableStateOf(false) }
 
@@ -169,8 +173,16 @@ internal fun QuickExpenseScreen(
             ?.let(::formatAmountInput).orEmpty()
     }
     val receivedMinor = if (crossCurrency) parseAmountMinor(receivedText) ?: 0L else amountMinor
+    val activeCalculator = calculatorField.takeIf { editing && (it != CalculatorField.RECEIVED || crossCurrency) }
+    val openCalculator: (CalculatorField) -> Unit = { field ->
+        keyboard?.hide()
+        focusManager.clearFocus()
+        calculatorField = field
+    }
     val back = {
-        if (editing) {
+        if (activeCalculator != null) {
+            calculatorField = null
+        } else if (editing) {
             keyboard?.hide()
             focusManager.clearFocus()
             choosing = true
@@ -192,7 +204,22 @@ internal fun QuickExpenseScreen(
             )
         },
         bottomBar = {
-            if (editing) {
+            if (activeCalculator != null) {
+                AmountCalculatorPanel(
+                    initialAmount = if (activeCalculator == CalculatorField.RECEIVED) receivedText else amount,
+                    currency = if (activeCalculator == CalculatorField.RECEIVED) toCurrency else fromCurrency,
+                    onDismiss = { calculatorField = null },
+                    onApply = { minor ->
+                        if (activeCalculator == CalculatorField.RECEIVED) {
+                            editedCurrencyPair = currencyPair
+                            received = formatAmountInput(minor)
+                        } else {
+                            amount = formatAmountInput(minor)
+                        }
+                        calculatorField = null
+                    },
+                )
+            } else if (editing) {
                 Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
                     Button(
                         onClick = {
@@ -260,14 +287,16 @@ internal fun QuickExpenseScreen(
         if (editing) {
             val amountFocus = remember { FocusRequester() }
             LaunchedEffect(Unit) {
-                amountFocus.requestFocus()
-                keyboard?.show()
+                if (activeCalculator == null) {
+                    amountFocus.requestFocus()
+                    keyboard?.show()
+                }
             }
             Column(
                 modifier = contentModifier.verticalScroll(rememberScrollState()).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                OutlinedCard(onClick = back, enabled = !saving, modifier = Modifier.fillMaxWidth()) {
+                OutlinedCard(onClick = back, enabled = !saving && activeCalculator == null, modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.padding(12.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -283,9 +312,17 @@ internal fun QuickExpenseScreen(
                     value = amount,
                     currency = fromCurrency,
                     modifier = Modifier.focusRequester(amountFocus),
+                    readOnly = activeCalculator != null,
+                    onCalculator = if (activeCalculator == null && !saving) ({ openCalculator(CalculatorField.SOURCE) }) else null,
                 ) { amount = it }
                 if (crossCurrency) {
-                    AmountField("Получено", receivedText, toCurrency) {
+                    AmountField(
+                        label = "Получено",
+                        value = receivedText,
+                        currency = toCurrency,
+                        readOnly = activeCalculator != null,
+                        onCalculator = if (activeCalculator == null && !saving) ({ openCalculator(CalculatorField.RECEIVED) }) else null,
+                    ) {
                         editedCurrencyPair = currencyPair
                         received = it
                     }
@@ -299,10 +336,11 @@ internal fun QuickExpenseScreen(
                     value = note,
                     onValueChange = { note = it },
                     label = { Text("Заметка") },
+                    readOnly = activeCalculator != null,
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                TransactionDatePicker(timestamp, onChange = { timestamp = it }, enabled = !saving)
+                TransactionDatePicker(timestamp, onChange = { timestamp = it }, enabled = !saving && activeCalculator == null)
                 if (saveFailed) Text("Не удалось сохранить запись. Попробуйте ещё раз.", color = MaterialTheme.colorScheme.error)
             }
         } else {
@@ -323,6 +361,7 @@ internal fun QuickExpenseScreen(
                 },
                 onExpandSource = if (sourceExpanded) null else ({ sourceExpanded = true }),
                 onPick = { source, destination ->
+                    calculatorField = null
                     val target = accounts.firstOrNull { destination is OperationDestination.Account && it.id == destination.id }
                     if (editedCurrencyPair != "${source.currency}/${target?.currency}") editedCurrencyPair = null
                     accountId = source.id
