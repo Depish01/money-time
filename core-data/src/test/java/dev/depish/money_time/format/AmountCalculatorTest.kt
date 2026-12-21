@@ -26,4 +26,15 @@ class AmountCalculatorTest {
             .forEach { assertNull(it, calculateAmountMinor(it)) }
         assertEquals(999_999_999_999L, calculateAmountMinor("9999999999,99"))
     }
+
+    @Test
+    fun `reports why an expression cannot be applied`() {
+        assertEquals(AmountCalculation.Issue.EMPTY, evaluateAmountExpression(""))
+        assertEquals(AmountCalculation.Issue.INCOMPLETE, evaluateAmountExpression("12+"))
+        assertEquals(AmountCalculation.Issue.INVALID, evaluateAmountExpression("1++2"))
+        assertEquals(AmountCalculation.Issue.DIVISION_BY_ZERO, evaluateAmountExpression("1÷0,00"))
+        assertEquals(AmountCalculation.Issue.BELOW_MINIMUM, evaluateAmountExpression("1÷1000"))
+        assertEquals(AmountCalculation.Issue.TOO_LARGE, evaluateAmountExpression("9999999999,99+0,01"))
+        assertEquals(AmountCalculation.Total(2_308), evaluateAmountExpression("12,40+7,58+3,10"))
+    }
 }
